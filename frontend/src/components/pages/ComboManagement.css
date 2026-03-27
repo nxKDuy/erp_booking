@@ -1,0 +1,90 @@
+/* Combo Management Styles */
+.combo-management {
+    animation: fadeIn 0.3s ease-in-out;
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.info-banner {
+    margin-bottom: 16px;
+    border-radius: 12px;
+    background: linear-gradient(90deg, #fff0f6 0%, #f9f0ff 100%);
+    border: 1px solid #ffadd2;
+}
+
+.pattern-card {
+    margin-bottom: 16px;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.pattern-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.action-card {
+    margin-bottom: 16px;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.table-card {
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.table-card .ant-table-thead>tr>th {
+    background: #fafafa;
+    font-weight: 600;
+}
+
+/* Modal Styles */
+.resource-list,
+.combo-list {
+    max-height: 150px;
+    overflow-y: auto;
+    border: 1px solid #f0f0f0;
+    border-radius: 8px;
+    padding: 8px;
+}
+
+.resource-item,
+.combo-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+.resource-item:last-child,
+.combo-item:last-child {
+    border-bottom: none;
+}
+
+.resource-item:hover,
+.combo-item:hover {
+    background: #fafafa;
+}
+
+.selected-items-card {
+    background: #fafafa;
+    border-radius: 8px;
+    height: 100%;
+}
+
+.selected-items-card .ant-list-item {
+    padding: 8px 0;
+}

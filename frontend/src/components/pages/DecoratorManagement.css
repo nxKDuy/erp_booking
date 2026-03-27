@@ -1,0 +1,12 @@
+.decorator-management {
+    padding: 24px;
+}
+
+.decorator-management .ant-card {
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.decorator-management .ant-table-cell {
+    font-size: 13px;
+}

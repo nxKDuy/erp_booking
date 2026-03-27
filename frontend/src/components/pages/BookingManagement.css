@@ -1,0 +1,247 @@
+/* Booking Management Styles */
+.booking-management {
+    animation: fadeIn 0.3s ease-in-out;
+}
+
+.management-hero {
+    position: relative;
+    overflow: hidden;
+    border-radius: 16px;
+    padding: 22px;
+    margin-bottom: 20px;
+    color: #fff;
+    box-shadow: 0 10px 28px rgba(34, 50, 138, 0.16);
+}
+
+.hero-admin {
+    background: linear-gradient(135deg, rgba(84, 96, 224, 0.96) 0%, rgba(67, 45, 128, 0.94) 100%);
+}
+
+.hero-user {
+    background: linear-gradient(135deg, rgba(24, 144, 255, 0.94) 0%, rgba(68, 206, 198, 0.90) 100%);
+}
+
+.hero-content {
+    position: relative;
+    z-index: 2;
+}
+
+.hero-content h2 {
+    margin: 10px 0 6px;
+    color: #fff;
+    font-size: 24px;
+}
+
+.hero-content p {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.9);
+}
+
+.hero-badge {
+    display: inline-flex;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.hero-orb {
+    position: absolute;
+    border-radius: 50%;
+    opacity: 0.4;
+}
+
+.hero-orb-1 {
+    width: 160px;
+    height: 160px;
+    right: -36px;
+    top: -24px;
+    background: rgba(255, 255, 255, 0.28);
+}
+
+.hero-orb-2 {
+    width: 110px;
+    height: 110px;
+    right: 100px;
+    bottom: -34px;
+    background: rgba(255, 255, 255, 0.18);
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.stats-row {
+    margin-bottom: 16px;
+}
+
+.stat-card {
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    text-align: center;
+}
+
+.premium-card,
+.action-card,
+.table-card {
+    border-radius: 14px;
+    border: 1px solid rgba(102, 126, 234, 0.12);
+    box-shadow: 0 6px 18px rgba(31, 45, 120, 0.08);
+    transition: transform 0.28s ease, box-shadow 0.28s ease, border-color 0.28s ease;
+}
+
+.premium-card:hover,
+.action-card:hover,
+.table-card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 12px 26px rgba(44, 63, 163, 0.16);
+    border-color: rgba(102, 126, 234, 0.28);
+}
+
+.premium-table .ant-table-tbody>tr:hover>td {
+    background: #f7f9ff;
+}
+
+.dashboard-motion {
+    animation: dashboardCardIn 0.45s ease-out both;
+}
+
+@keyframes dashboardCardIn {
+    from {
+        opacity: 0;
+        transform: translateY(12px) scale(0.98);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.decorator-info-card {
+    margin-bottom: 16px;
+    border-radius: 12px;
+    background: linear-gradient(90deg, #fff7e6 0%, #fffbe6 100%);
+    border: 1px solid #ffd591;
+}
+
+.action-card {
+    margin-bottom: 16px;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.table-card {
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.table-card .ant-table-thead>tr>th {
+    background: #fafafa;
+    font-weight: 600;
+}
+
+.booking-management .ant-table {
+    font-size: 13px;
+}
+
+.booking-management .ant-table-wrapper {
+    overflow-x: hidden;
+}
+
+.booking-management .ant-table-wrapper .ant-table-cell {
+    white-space: normal;
+    word-break: break-word;
+}
+
+.booking-management .booking-table-compact .ant-table-cell {
+    vertical-align: top;
+}
+
+.resource-chart-row {
+    width: 100%;
+}
+
+.resource-chart-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 6px;
+}
+
+.resource-chart-track {
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    background: #f0f0f0;
+    overflow: hidden;
+}
+
+.resource-chart-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #1890ff 0%, #52c41a 100%);
+    transition: width 0.25s ease;
+}
+
+.decorator-selection {
+    background: #fafafa;
+    border-radius: 8px;
+}
+
+.decorator-selection .ant-checkbox-wrapper {
+    display: block;
+    padding: 8px 0;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+.decorator-selection .ant-checkbox-wrapper:last-child {
+    border-bottom: none;
+}
+
+.price-calculation {
+    background: linear-gradient(135deg, #f6ffed 0%, #fcffe6 100%);
+    border: 1px solid #b7eb8f;
+    border-radius: 8px;
+}
+
+.price-calculation .ant-row {
+    padding: 4px 0;
+}
+
+.booking-management .ant-modal .ant-modal-body {
+    max-height: 72vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.booking-management .ant-modal .ant-descriptions {
+    overflow-x: auto;
+}
+
+@media (max-width: 768px) {
+    .management-hero {
+        padding: 16px;
+    }
+
+    .hero-content h2 {
+        font-size: 20px;
+    }
+
+    .booking-management .ant-space {
+        row-gap: 8px;
+    }
+
+    .booking-management .ant-btn-link {
+        padding-inline: 2px;
+    }
+}

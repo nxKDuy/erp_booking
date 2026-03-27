@@ -1,0 +1,157 @@
+/* System Logs Page - Observer Pattern Styles */
+
+.system-logs {
+    padding: 8px;
+    background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+    min-height: calc(100vh - 64px);
+}
+
+/* Info Banner */
+.info-banner {
+    margin-bottom: 16px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border: none;
+    border-radius: 12px;
+}
+
+.info-banner .ant-card-body {
+    padding: 16px !important;
+}
+
+.info-banner .ant-typography {
+    color: white !important;
+}
+
+/* Observer Cards */
+.observer-card {
+    border-radius: 12px;
+    transition: all 0.3s;
+    border: 1px solid #f0f0f0;
+}
+
+.observer-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.observer-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font-size: 20px;
+}
+
+/* Flow Card */
+.flow-card {
+    margin-bottom: 16px;
+    border-radius: 12px;
+}
+
+.flow-diagram {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px 0;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+
+.flow-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.flow-event {
+    background: #fff7e6;
+    padding: 16px;
+    border-radius: 8px;
+    border: 2px dashed #ffa940;
+}
+
+.flow-dispatcher {
+    background: #f9f0ff;
+    padding: 16px;
+    border-radius: 8px;
+    border: 2px dashed #722ed1;
+}
+
+.flow-arrow {
+    font-size: 24px;
+    color: #999;
+    font-weight: bold;
+}
+
+.flow-observers {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #f6ffed;
+    padding: 16px;
+    border-radius: 8px;
+    border: 2px dashed #52c41a;
+}
+
+/* Action Card */
+.action-card {
+    margin-bottom: 16px;
+    border-radius: 12px;
+}
+
+/* Table Card */
+.table-card {
+    border-radius: 12px;
+    margin-bottom: 16px;
+}
+
+.table-card .ant-table {
+    border-radius: 8px;
+}
+
+/* Timeline Card */
+.timeline-card {
+    border-radius: 12px;
+}
+
+.timeline-card .ant-timeline {
+    padding: 16px 0;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .flow-diagram {
+        flex-direction: column;
+    }
+
+    .flow-arrow {
+        transform: rotate(90deg);
+    }
+
+    .flow-observers {
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+}
+
+/* Animation */
+@keyframes pulse {
+
+    0%,
+    100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.7;
+    }
+}
+
+.observer-card:hover .observer-icon {
+    animation: pulse 1s infinite;
+}

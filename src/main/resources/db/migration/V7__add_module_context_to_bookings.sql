@@ -1,0 +1,2 @@
+ALTER TABLE bookings
+ADD COLUMN IF NOT EXISTS module_context JSONB;

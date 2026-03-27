@@ -1,0 +1,519 @@
+package com.booking.entity;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Entity đại diện cho Đơn đặt lịch (Booking)
+ * 
+ * @author Dynamic Booking Team
+ * @version 1.0
+ */
+@Entity
+@Table(name = "bookings", indexes = {
+        @Index(name = "idx_booking_resource", columnList = "resource_id"),
+        @Index(name = "idx_booking_time", columnList = "start_time, end_time"),
+        @Index(name = "idx_booking_status", columnList = "status")
+})
+@JsonIgnoreProperties({ "hibernateLazyInitializer", "handler" })
+public class Booking {
+
+    /**
+     * ID đơn đặt lịch - Sử dụng UUID để đảm bảo tính duy nhất toàn cục
+     */
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @Column(name = "id", updatable = false, nullable = false)
+    private UUID id;
+
+    /**
+     * Tài nguyên được đặt (Liên kết với bảng resources)
+     */
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @JoinColumn(name = "resource_id", nullable = false, foreignKey = @ForeignKey(name = "fk_booking_resource"))
+    @JsonIgnore
+    private Resource resource;
+
+    /**
+     * Thời gian bắt đầu đặt lịch
+     */
+    @Column(name = "start_time", nullable = false)
+    private LocalDateTime startTime;
+
+    /**
+     * Thời gian kết thúc đặt lịch
+     */
+    @Column(name = "end_time", nullable = false)
+    private LocalDateTime endTime;
+
+    /**
+     * Tổng giá tiền sau khi áp dụng các chiến lược tính giá và decorator
+     */
+    @Column(name = "total_price", nullable = false, precision = 19, scale = 2)
+    private BigDecimal totalPrice;
+
+    /**
+     * Trạng thái đơn đặt lịch
+     * Các giá trị: PENDING, CONFIRMED, CANCELLED, COMPLETED
+     */
+    @Column(name = "status", nullable = false, length = 50)
+    private String status = "PENDING";
+
+    /**
+     * Tên khách hàng đặt lịch
+     */
+    @Column(name = "customer_name", length = 255)
+    private String customerName;
+
+    /**
+     * Email khách hàng
+     */
+    @Column(name = "customer_email", length = 255)
+    private String customerEmail;
+
+    /**
+     * Số điện thoại khách hàng
+     */
+    @Column(name = "customer_phone", length = 20)
+    private String customerPhone;
+
+    /**
+     * Ghi chú đặc biệt từ khách hàng
+     */
+    @Column(name = "notes", columnDefinition = "TEXT")
+    private String notes;
+
+    /**
+     * Dữ liệu chuyên biệt theo module (CINEMA/CLINIC/...)
+     * Lưu dạng JSONB để mở rộng đa lĩnh vực linh hoạt.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "module_context", columnDefinition = "jsonb")
+    private Map<String, Object> moduleContext = new HashMap<>();
+
+    /**
+     * Mã chiến lược tính giá đã áp dụng (HOURLY, DAILY, WEEKLY...)
+     */
+    @Column(name = "pricing_strategy", length = 50)
+    private String pricingStrategy;
+
+    /**
+     * Phương thức thanh toán
+     * Các giá trị: NONE, VNPAY, QR
+     */
+    @Column(name = "payment_method", length = 30)
+    private String paymentMethod = "NONE";
+
+    /**
+     * Trạng thái thanh toán
+     * Các giá trị: UNPAID, PENDING, PARTIALLY_PAID, PAID, FAILED, REFUNDED
+     */
+    @Column(name = "payment_status", length = 30)
+    private String paymentStatus = "UNPAID";
+
+    /**
+     * Chế độ thanh toán: FULL hoặc DEPOSIT
+     */
+    @Column(name = "payment_mode", length = 20)
+    private String paymentMode = "FULL";
+
+    /**
+     * Tỷ lệ đặt cọc (%), chỉ dùng khi paymentMode = DEPOSIT
+     */
+    @Column(name = "deposit_percent")
+    private Integer depositPercent;
+
+    /**
+     * Số tiền cần thanh toán cho đợt hiện tại
+     */
+    @Column(name = "payment_amount", precision = 19, scale = 2)
+    private BigDecimal paymentAmount;
+
+    /**
+     * Số tiền đã thanh toán lũy kế
+     */
+    @Column(name = "paid_amount", precision = 19, scale = 2)
+    private BigDecimal paidAmount = BigDecimal.ZERO;
+
+    /**
+     * Số tiền còn phải thanh toán
+     */
+    @Column(name = "remaining_amount", precision = 19, scale = 2)
+    private BigDecimal remainingAmount = BigDecimal.ZERO;
+
+    /**
+     * Mã giao dịch tham chiếu phía merchant (vnp_TxnRef hoặc mã QR nội bộ)
+     */
+    @Column(name = "payment_txn_ref", length = 100)
+    private String paymentTxnRef;
+
+    /**
+     * Mã giao dịch phía cổng thanh toán (vnp_TransactionNo)
+     */
+    @Column(name = "payment_gateway_txn", length = 100)
+    private String paymentGatewayTxn;
+
+    /**
+     * Thời điểm thanh toán thành công
+     */
+    @Column(name = "paid_at")
+    private LocalDateTime paidAt;
+
+    /**
+     * Danh sách các phụ phí đã áp dụng (Decorator Pattern)
+     * Lưu dạng: ["VAT: +50000đ", "ServiceFee: +25000đ"]
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "booking_decorators", joinColumns = @JoinColumn(name = "booking_id"))
+    @Column(name = "decorator_description")
+    private List<String> appliedDecorators = new ArrayList<>();
+
+    /**
+     * Chủ sở hữu booking (mỗi tài khoản có dữ liệu độc lập)
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_id")
+    @JsonIgnore
+    private User owner;
+
+    /**
+     * Thời gian tạo bản ghi
+     */
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    /**
+     * Thời gian cập nhật bản ghi
+     */
+    @Column(name = "updated_at")
+    private LocalDateTime updatedAt;
+
+    // ===================================================================
+    // Lifecycle Callbacks
+    // ===================================================================
+
+    @PrePersist
+    protected void onCreate() {
+        createdAt = LocalDateTime.now();
+        updatedAt = LocalDateTime.now();
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        updatedAt = LocalDateTime.now();
+    }
+
+    // ===================================================================
+    // Constructors
+    // ===================================================================
+
+    public Booking() {
+    }
+
+    public Booking(Resource resource, LocalDateTime startTime, LocalDateTime endTime) {
+        this.resource = resource;
+        this.startTime = startTime;
+        this.endTime = endTime;
+    }
+
+    // ===================================================================
+    // Getters and Setters
+    // ===================================================================
+
+    public UUID getId() {
+        return id;
+    }
+
+    public void setId(UUID id) {
+        this.id = id;
+    }
+
+    public Resource getResource() {
+        return resource;
+    }
+
+    public void setResource(Resource resource) {
+        this.resource = resource;
+    }
+
+    /**
+     * Trả về resourceId cho JSON serialization
+     */
+    @JsonProperty("resourceId")
+    public String getResourceId() {
+        return resource != null ? resource.getId().toString() : null;
+    }
+
+    /**
+     * Trả về tên resource cho JSON serialization
+     */
+    @JsonProperty("resourceName")
+    public String getResourceName() {
+        return resource != null ? resource.getName() : null;
+    }
+
+    /**
+     * Trả về giá cơ bản của resource cho JSON serialization
+     */
+    @JsonProperty("resourceBasePrice")
+    public java.math.BigDecimal getResourceBasePrice() {
+        return resource != null ? resource.getBasePrice() : java.math.BigDecimal.ZERO;
+    }
+
+    public LocalDateTime getStartTime() {
+        return startTime;
+    }
+
+    public void setStartTime(LocalDateTime startTime) {
+        this.startTime = startTime;
+    }
+
+    public LocalDateTime getEndTime() {
+        return endTime;
+    }
+
+    public void setEndTime(LocalDateTime endTime) {
+        this.endTime = endTime;
+    }
+
+    public BigDecimal getTotalPrice() {
+        return totalPrice;
+    }
+
+    public void setTotalPrice(BigDecimal totalPrice) {
+        this.totalPrice = totalPrice;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getCustomerName() {
+        return customerName;
+    }
+
+    public void setCustomerName(String customerName) {
+        this.customerName = customerName;
+    }
+
+    public String getCustomerEmail() {
+        return customerEmail;
+    }
+
+    public void setCustomerEmail(String customerEmail) {
+        this.customerEmail = customerEmail;
+    }
+
+    public String getCustomerPhone() {
+        return customerPhone;
+    }
+
+    public void setCustomerPhone(String customerPhone) {
+        this.customerPhone = customerPhone;
+    }
+
+    public String getNotes() {
+        return notes;
+    }
+
+    public void setNotes(String notes) {
+        this.notes = notes;
+    }
+
+    public Map<String, Object> getModuleContext() {
+        return moduleContext;
+    }
+
+    public void setModuleContext(Map<String, Object> moduleContext) {
+        this.moduleContext = moduleContext;
+    }
+
+    public String getPricingStrategy() {
+        return pricingStrategy;
+    }
+
+    public void setPricingStrategy(String pricingStrategy) {
+        this.pricingStrategy = pricingStrategy;
+    }
+
+    public String getPaymentMethod() {
+        return paymentMethod;
+    }
+
+    public void setPaymentMethod(String paymentMethod) {
+        this.paymentMethod = paymentMethod;
+    }
+
+    public String getPaymentStatus() {
+        return paymentStatus;
+    }
+
+    public void setPaymentStatus(String paymentStatus) {
+        this.paymentStatus = paymentStatus;
+    }
+
+    public String getPaymentMode() {
+        return paymentMode;
+    }
+
+    public void setPaymentMode(String paymentMode) {
+        this.paymentMode = paymentMode;
+    }
+
+    public Integer getDepositPercent() {
+        return depositPercent;
+    }
+
+    public void setDepositPercent(Integer depositPercent) {
+        this.depositPercent = depositPercent;
+    }
+
+    public BigDecimal getPaymentAmount() {
+        return paymentAmount;
+    }
+
+    public void setPaymentAmount(BigDecimal paymentAmount) {
+        this.paymentAmount = paymentAmount;
+    }
+
+    public BigDecimal getPaidAmount() {
+        return paidAmount;
+    }
+
+    public void setPaidAmount(BigDecimal paidAmount) {
+        this.paidAmount = paidAmount;
+    }
+
+    public BigDecimal getRemainingAmount() {
+        return remainingAmount;
+    }
+
+    public void setRemainingAmount(BigDecimal remainingAmount) {
+        this.remainingAmount = remainingAmount;
+    }
+
+    public String getPaymentTxnRef() {
+        return paymentTxnRef;
+    }
+
+    public void setPaymentTxnRef(String paymentTxnRef) {
+        this.paymentTxnRef = paymentTxnRef;
+    }
+
+    public String getPaymentGatewayTxn() {
+        return paymentGatewayTxn;
+    }
+
+    public void setPaymentGatewayTxn(String paymentGatewayTxn) {
+        this.paymentGatewayTxn = paymentGatewayTxn;
+    }
+
+    public LocalDateTime getPaidAt() {
+        return paidAt;
+    }
+
+    public void setPaidAt(LocalDateTime paidAt) {
+        this.paidAt = paidAt;
+    }
+
+    @JsonProperty("decorators")
+    public List<String> getAppliedDecorators() {
+        return appliedDecorators;
+    }
+
+    public void setAppliedDecorators(List<String> appliedDecorators) {
+        this.appliedDecorators = appliedDecorators;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public User getOwner() {
+        return owner;
+    }
+
+    public void setOwner(User owner) {
+        this.owner = owner;
+    }
+
+    /**
+     * Tính số giờ giữa thời gian bắt đầu và kết thúc
+     * 
+     * @return Số giờ đặt lịch
+     */
+    public long getDurationInHours() {
+        return java.time.Duration.between(startTime, endTime).toHours();
+    }
+
+    /**
+     * Tính số ngày giữa thời gian bắt đầu và kết thúc
+     * 
+     * @return Số ngày đặt lịch
+     */
+    public long getDurationInDays() {
+        return java.time.Duration.between(startTime, endTime).toDays();
+    }
+
+    /**
+     * Kiểm tra đơn đặt lịch có đang hoạt động không
+     * 
+     * @return true nếu đơn đặt đã được xác nhận
+     */
+    public boolean isConfirmed() {
+        return "CONFIRMED".equals(this.status);
+    }
+
+    /**
+     * Kiểm tra đơn đặt lịch có bị hủy không
+     * 
+     * @return true nếu đơn đặt đã bị hủy
+     */
+    public boolean isCancelled() {
+        return "CANCELLED".equals(this.status);
+    }
+
+    @Override
+    public String toString() {
+        return "Booking{" +
+                "id=" + id +
+                ", resourceId=" + (resource != null ? resource.getId() : null) +
+                ", startTime=" + startTime +
+                ", endTime=" + endTime +
+                ", totalPrice=" + totalPrice +
+                ", status='" + status + '\'' +
+                ", paymentMethod='" + paymentMethod + '\'' +
+                ", paymentStatus='" + paymentStatus + '\'' +
+                ", paymentMode='" + paymentMode + '\'' +
+                ", customerName='" + customerName + '\'' +
+                '}';
+    }
+}
