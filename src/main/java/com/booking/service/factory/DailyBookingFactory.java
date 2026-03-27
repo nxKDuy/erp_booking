@@ -51,26 +51,23 @@ public class DailyBookingFactory implements BookingFactory {
         long totalHours = Duration.between(request.getStartTime(), request.getEndTime()).toHours();
         long days = Math.max((long) Math.ceil(totalHours / (double) HOURS_PER_DAY), 1);
 
-        // Tạo Booking entity
-        Booking booking = new Booking();
-        booking.setResource(resource);
-        booking.setStartTime(request.getStartTime());
-        booking.setEndTime(request.getEndTime());
-        booking.setCustomerName(request.getCustomerName());
-        booking.setCustomerEmail(request.getCustomerEmail());
-        booking.setCustomerPhone(request.getCustomerPhone());
-        booking.setPricingStrategy("DAILY");
-        booking.setTotalPrice(calculatedPrice);
-        booking.setAppliedDecorators(appliedDecorators);
-        booking.setStatus("CONFIRMED");
-        booking.setPaymentMethod("NONE");
-        booking.setPaymentStatus("UNPAID");
-
-        // Ghi chú thêm thông tin số ngày
+        // Tạo Booking entity bằng Builder Pattern
         String baseNotes = request.getNotes() != null ? request.getNotes() : "";
         String dayInfo = String.format("[Đặt theo ngày: %d ngày | Giá/ngày: %s VNĐ]",
                 days, resource.getBasePrice().toPlainString());
-        booking.setNotes(baseNotes.isEmpty() ? dayInfo : baseNotes + " " + dayInfo);
+        String finalNotes = baseNotes.isEmpty() ? dayInfo : baseNotes + " " + dayInfo;
+
+        Booking booking = new Booking.BookingBuilder()
+                .resource(resource)
+                .timeFrame(request.getStartTime(), request.getEndTime())
+                .customerInfo(request.getCustomerName(), request.getCustomerEmail(), request.getCustomerPhone())
+                .priceAndStrategy(calculatedPrice, "DAILY")
+                .applyDecorators(appliedDecorators)
+                .status("CONFIRMED")
+                .paymentInfo("NONE", "UNPAID", null)
+                .moduleContext(request.getModuleContext()) // nếu cần lấy
+                .notes(finalNotes)
+                .build();
 
         logger.info("📦 DailyBookingFactory: Tạo booking {} ngày cho tài nguyên '{}'",
                 days, resource.getName());

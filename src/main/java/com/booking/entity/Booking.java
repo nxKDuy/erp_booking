@@ -516,4 +516,92 @@ public class Booking {
                 ", customerName='" + customerName + '\'' +
                 '}';
     }
+
+    /**
+     * Builder cho Booking (Builder Pattern)
+     * Giải quyết vấn đề khởi tạo đối tượng Booking có quá nhiều thuộc tính
+     * giúp mã nguồn tạo đối tượng dễ đọc và tránh thiếu sót tham số
+     */
+    public static class BookingBuilder {
+        private Booking booking;
+
+        public BookingBuilder() {
+            this.booking = new Booking();
+        }
+
+        public BookingBuilder id(UUID id) {
+            this.booking.setId(id);
+            return this;
+        }
+
+        public BookingBuilder resource(Resource resource) {
+            this.booking.setResource(resource);
+            return this;
+        }
+
+        public BookingBuilder timeFrame(LocalDateTime startTime, LocalDateTime endTime) {
+            this.booking.setStartTime(startTime);
+            this.booking.setEndTime(endTime);
+            return this;
+        }
+
+        public BookingBuilder customerInfo(String name, String email, String phone) {
+            this.booking.setCustomerName(name);
+            this.booking.setCustomerEmail(email);
+            this.booking.setCustomerPhone(phone);
+            return this;
+        }
+
+        public BookingBuilder priceAndStrategy(BigDecimal totalPrice, String pricingStrategy) {
+            this.booking.setTotalPrice(totalPrice);
+            this.booking.setPricingStrategy(pricingStrategy);
+            return this;
+        }
+
+        public BookingBuilder applyDecorators(List<String> decorators) {
+            this.booking.setAppliedDecorators(decorators);
+            return this;
+        }
+
+        public BookingBuilder status(String status) {
+            this.booking.setStatus(status);
+            return this;
+        }
+
+        public BookingBuilder paymentInfo(String method, String status, String mode) {
+            this.booking.setPaymentMethod(method);
+            this.booking.setPaymentStatus(status);
+            this.booking.setPaymentMode(mode);
+            return this;
+        }
+
+        public BookingBuilder notes(String notes) {
+            this.booking.setNotes(notes);
+            return this;
+        }
+
+        public BookingBuilder moduleContext(Map<String, Object> context) {
+            this.booking.setModuleContext(context);
+            return this;
+        }
+
+        public BookingBuilder checkIn(LocalDateTime checkInTime) {
+            this.booking.setActualCheckInTime(checkInTime);
+            return this;
+        }
+
+        public BookingBuilder checkOut(LocalDateTime checkOutTime) {
+            this.booking.setActualCheckOutTime(checkOutTime);
+            return this;
+        }
+
+        public BookingBuilder owner(User owner) {
+            this.booking.setOwner(owner);
+            return this;
+        }
+
+        public Booking build() {
+            return this.booking;
+        }
+    }
 }

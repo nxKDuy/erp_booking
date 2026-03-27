@@ -54,27 +54,24 @@ public class HourlyBookingFactory implements BookingFactory {
         long hours = (long) Math.ceil(totalMinutes / 60.0);
         long maxHours = resolveMaxHours(resource);
 
-        // Tạo Booking entity
-        Booking booking = new Booking();
-        booking.setResource(resource);
-        booking.setStartTime(request.getStartTime());
-        booking.setEndTime(request.getEndTime());
-        booking.setCustomerName(request.getCustomerName());
-        booking.setCustomerEmail(request.getCustomerEmail());
-        booking.setCustomerPhone(request.getCustomerPhone());
-        booking.setPricingStrategy("HOURLY");
-        booking.setTotalPrice(calculatedPrice);
-        booking.setAppliedDecorators(appliedDecorators);
-        booking.setStatus("CONFIRMED");
-        booking.setPaymentMethod("NONE");
-        booking.setPaymentStatus("UNPAID");
-
-        // Ghi chú thêm thông tin số giờ
+        // Tạo Booking entity bằng Builder Pattern
         String baseNotes = request.getNotes() != null ? request.getNotes() : "";
         String maxInfo = maxHours == Long.MAX_VALUE ? "không giới hạn" : String.valueOf(maxHours);
         String hourInfo = String.format("[Đặt theo giờ: %d giờ (tối đa: %s) | Giá/giờ: %s VNĐ]",
                 hours, maxInfo, resource.getBasePrice().toPlainString());
-        booking.setNotes(baseNotes.isEmpty() ? hourInfo : baseNotes + " " + hourInfo);
+        String finalNotes = baseNotes.isEmpty() ? hourInfo : baseNotes + " " + hourInfo;
+
+        Booking booking = new Booking.BookingBuilder()
+                .resource(resource)
+                .timeFrame(request.getStartTime(), request.getEndTime())
+                .customerInfo(request.getCustomerName(), request.getCustomerEmail(), request.getCustomerPhone())
+                .priceAndStrategy(calculatedPrice, "HOURLY")
+                .applyDecorators(appliedDecorators)
+                .status("CONFIRMED")
+                .paymentInfo("NONE", "UNPAID", null)
+                .moduleContext(request.getModuleContext()) // nếu cần lấy
+                .notes(finalNotes)
+                .build();
 
         logger.info("📦 HourlyBookingFactory: Tạo booking {} giờ cho tài nguyên '{}'",
                 hours, resource.getName());
