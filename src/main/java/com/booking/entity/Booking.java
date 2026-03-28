@@ -189,6 +189,18 @@ public class Booking {
     private User owner;
 
     /**
+     * Thời gian checkout thực tế
+     */
+    @Column(name = "actual_check_out_time")
+    private LocalDateTime actualCheckOutTime;
+
+    /**
+     * Thời gian checkin thực tế
+     */
+    @Column(name = "actual_check_in_time")
+    private LocalDateTime actualCheckInTime;
+
+    /**
      * Thời gian tạo bản ghi
      */
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -430,6 +442,22 @@ public class Booking {
 
     public void setPaidAt(LocalDateTime paidAt) {
         this.paidAt = paidAt;
+    }
+
+    public LocalDateTime getActualCheckInTime() {
+        return actualCheckInTime;
+    }
+
+    public void setActualCheckInTime(LocalDateTime actualCheckInTime) {
+        this.actualCheckInTime = actualCheckInTime;
+    }
+
+    public LocalDateTime getActualCheckOutTime() {
+        return actualCheckOutTime;
+    }
+
+    public void setActualCheckOutTime(LocalDateTime actualCheckOutTime) {
+        this.actualCheckOutTime = actualCheckOutTime;
     }
 
     @JsonProperty("decorators")
