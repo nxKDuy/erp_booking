@@ -1,6 +1,7 @@
 package com.booking.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.TenantId;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -19,6 +20,10 @@ public class SystemLog {
     @GeneratedValue(strategy = GenerationType.UUID)
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
+
+    @TenantId
+    @Column(name = "tenant_id")
+    private String tenantId;
 
     /**
      * Loại log: EMAIL, INVENTORY, ANALYTICS, SYSTEM
@@ -189,4 +194,8 @@ public class SystemLog {
         }
         return "SYSTEM";
     }
+    public String getTenantId() { return tenantId; }
+
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 }
+

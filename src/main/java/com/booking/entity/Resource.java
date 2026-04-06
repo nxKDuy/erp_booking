@@ -2,6 +2,7 @@ package com.booking.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
+import org.hibernate.annotations.TenantId;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -32,6 +33,10 @@ public class Resource {
     @GeneratedValue(strategy = GenerationType.UUID)
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
+
+    @TenantId
+    @Column(name = "tenant_id")
+    private String tenantId;
 
     /**
      * Tên tài nguyên (VD: "Sân bóng A1", "Phòng Deluxe 201")
@@ -274,4 +279,8 @@ public class Resource {
                 ", status='" + status + '\'' +
                 '}';
     }
+    public String getTenantId() { return tenantId; }
+
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 }
+

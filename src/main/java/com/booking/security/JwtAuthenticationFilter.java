@@ -13,10 +13,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import com.booking.entity.User;
+import com.booking.repository.UserRepository;
+
 import java.io.IOException;
+import java.util.Optional;
 
 /**
- * JWT Authentication Filter - Xử lý xác thực token cho mỗi request
+ * JWT Authentication Filter - Xử lý xác thực token cho mỗi request     
  */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
@@ -26,16 +30,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     @Autowired
     private CustomUserDetailsService userDetailsService;
+    
+    @Autowired
+    private UserRepository userRepository;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
             HttpServletResponse response,
-            FilterChain filterChain) throws ServletException, IOException {
+            FilterChain filterChain) throws ServletException, IOException {     
         try {
             String jwt = getJwtFromRequest(request);
 
-            if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt)) {
-                String username = tokenProvider.getUsernameFromToken(jwt);
+            if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt)) { 
+                String username = tokenProvider.getUsernameFromToken(jwt);      
+                
+                // Load user and set Tenant
+                Optional<User> userOptional = userRepository.findByUsername(username);
+                if (userOptional.isPresent()) {
+                    TenantContext.setTenantId(userOptional.get().getTenantId());
+                }
+
                 UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
                 UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
@@ -50,7 +64,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             logger.error("Không thể xác thực người dùng", ex);
         }
 
-        filterChain.doFilter(request, response);
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            TenantContext.clear(); // Ensure tenant context is cleared
+        }
     }
 
     private String getJwtFromRequest(HttpServletRequest request) {

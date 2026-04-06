@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     Table, Card, Button, Modal, Form, Input, Select, Space, Tag,
-    Popconfirm, Typography, message, Tooltip, Divider, Row, Col
+    Popconfirm, Typography, message, Tooltip, Divider, Row, Col,
+    Drawer, Empty, Badge, Tabs
 } from 'antd';
 import {
     PlusOutlined, EditOutlined, DeleteOutlined, DatabaseOutlined,
-    ReloadOutlined, AppstoreAddOutlined, MinusCircleOutlined
+    ReloadOutlined, AppstoreAddOutlined, MinusCircleOutlined,
+    BookOutlined, UserOutlined, CopyOutlined, SaveOutlined
 } from '@ant-design/icons';
-import { moduleAPI, resourceTypeAPI } from '../../services/api';
+import { moduleAPI, resourceTypeAPI, typeTemplateAPI } from '../../services/api';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -29,6 +31,19 @@ const sortByRecentFirst = (items = []) => {
     });
 };
 
+const DOMAIN_CONFIG = {
+    SPORTS:           { label: 'Thể thao',              color: '#389e0d', bg: '#f6ffed', border: '#b7eb8f' },
+    HOSPITALITY:      { label: 'Lưu trú',               color: '#d46b08', bg: '#fff7e6', border: '#ffd591' },
+    HEALTHCARE:       { label: 'Y tế',                  color: '#08979c', bg: '#e6fffb', border: '#87e8de' },
+    PERSONAL_SERVICE: { label: 'Dịch vụ cá nhân',      color: '#c41d7f', bg: '#fff0f6', border: '#ffadd2' },
+    EDUCATION:        { label: 'Giáo dục',              color: '#d48806', bg: '#fffbe6', border: '#ffe58f' },
+    CORPORATE:        { label: 'Doanh nghiệp',          color: '#2f54eb', bg: '#f0f5ff', border: '#adc6ff' },
+    EVENTS:           { label: 'Sự kiện',               color: '#a8071a', bg: '#fff1f0', border: '#ffa39e' },
+    TRAVEL_TRANSPORT: { label: 'Du lịch & Vận chuyển', color: '#d46b08', bg: '#fff7e6', border: '#ffd591' },
+    ENTERTAINMENT:    { label: 'Giải trí',              color: '#0958d9', bg: '#e6f4ff', border: '#91caff' },
+    FOOD_BEVERAGE:    { label: 'Ẩm thực',               color: '#9e165f', bg: '#fff0f6', border: '#ffadd2' },
+};
+
 /**
  * ResourceTypeManagement - Quản lý loại tài nguyên (Metadata-driven)
  * Cho phép admin định nghĩa các loại tài nguyên với schema thuộc tính động
@@ -47,6 +62,12 @@ const ResourceTypeManagement = () => {
     const [filterKeyword, setFilterKeyword] = useState('');
     const [filterModuleCode, setFilterModuleCode] = useState(undefined);
     const [filterDomainGroup, setFilterDomainGroup] = useState(undefined);
+    const [typeTemplates, setTypeTemplates] = useState([]);
+    const [templateLibraryVisible, setTemplateLibraryVisible] = useState(false);
+    const [templateLibraryFilter, setTemplateLibraryFilter] = useState('');
+    const [templateActiveTab, setTemplateActiveTab] = useState('all');
+    const [savingTemplate, setSavingTemplate] = useState(false);
+    const [showAdvanced, setShowAdvanced] = useState(false);
 
     const PRICING_STRATEGY_OPTIONS = [
         { value: 'HOURLY', label: 'Theo giờ' },
@@ -131,9 +152,72 @@ const ResourceTypeManagement = () => {
         }
     }, []);
 
+    const loadTypeTemplates = useCallback(async () => {
+        try {
+            const data = await typeTemplateAPI.getAll();
+            setTypeTemplates(Array.isArray(data) ? data : []);
+        } catch {
+            setTypeTemplates([]);
+        }
+    }, []);
+
     useEffect(() => {
         loadModuleCatalog();
-    }, [loadModuleCatalog]);
+        loadTypeTemplates();
+    }, [loadModuleCatalog, loadTypeTemplates]);
+
+    const applyTemplate = (tpl) => {
+        setTemplateLibraryVisible(false);
+        setEditingType(null);
+        form.resetFields();
+        setAttributeFields(tpl.attributeSchema || []);
+        setCustomUnitPresets([
+            { minutes: 30, label: 'ca 30 phút' },
+            { minutes: 60, label: 'ca 60 phút' },
+        ]);
+        form.setFieldsValue({
+            name: tpl.name,
+            moduleCode: tpl.moduleCode,
+            domainGroup: tpl.domainGroup,
+            defaultPricingStrategy: tpl.defaultPricingStrategy || 'HOURLY',
+        });
+        // Auto-show advanced panel if template has module/domain
+        setShowAdvanced(!!(tpl.moduleCode || tpl.domainGroup));
+        setModalVisible(true);
+        message.success(`Đã áp dụng template "${tpl.name}". Điền mã và lưu để tạo.`);
+    };
+
+    const saveCurrentAsTemplate = async () => {
+        const values = form.getFieldsValue();
+        if (!values.name) { message.warning('Nhập tên loại trước khi lưu template'); return; }
+        setSavingTemplate(true);
+        try {
+            await typeTemplateAPI.create({
+                name: values.name,
+                description: values.description || '',
+                moduleCode: values.moduleCode,
+                domainGroup: values.domainGroup,
+                defaultPricingStrategy: values.defaultPricingStrategy,
+                attributeSchema: attributeFields || [],
+            });
+            message.success('Đã lưu làm template cá nhân!');
+            loadTypeTemplates();
+        } catch {
+            message.error('Không thể lưu template');
+        } finally {
+            setSavingTemplate(false);
+        }
+    };
+
+    const deletePersonalTemplate = async (id) => {
+        try {
+            await typeTemplateAPI.delete(id);
+            message.success('Đã xóa template');
+            loadTypeTemplates();
+        } catch {
+            message.error('Không thể xóa template');
+        }
+    };
 
     // Mở modal tạo mới
     const handleCreate = () => {
@@ -146,6 +230,7 @@ const ResourceTypeManagement = () => {
             { minutes: 30, label: 'ca 30 phút' },
             { minutes: 60, label: 'ca 60 phút' },
         ]);
+        setShowAdvanced(false);
         setModalVisible(true);
     };
 
@@ -162,6 +247,8 @@ const ResourceTypeManagement = () => {
             domainGroup: record.domainGroup,
             moduleCode: record.moduleCode,
         });
+        // Auto-show advanced if existing record has module/domain set
+        setShowAdvanced(!!(record.moduleCode || record.domainGroup));
         setModalVisible(true);
     };
 
@@ -390,6 +477,11 @@ const ResourceTypeManagement = () => {
                                 </Button>
                             </Popconfirm>
                         )}
+                        <Badge count={typeTemplates.filter(t => !t.global).length} offset={[-4, 4]} size="small">
+                            <Button icon={<BookOutlined />} onClick={() => { loadTypeTemplates(); setTemplateLibraryVisible(true); }}>
+                                Thư viện template
+                            </Button>
+                        </Badge>
                         <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
                             Thêm loại mới
                         </Button>
@@ -490,17 +582,28 @@ const ResourceTypeManagement = () => {
                         <TextArea rows={2} placeholder="Mô tả loại tài nguyên" />
                     </Form.Item>
 
-                    <Row gutter={12}>
+                    {/* Cài đặt nâng cao - ẩn mặc định, tự mở khi dùng template có module */}
+                    <div
+                        style={{ cursor: 'pointer', marginBottom: showAdvanced ? 0 : 12 }}
+                        onClick={() => setShowAdvanced(v => !v)}
+                    >
+                        <Text type="secondary" style={{ fontSize: 12, userSelect: 'none' }}>
+                            {showAdvanced ? '▾' : '▸'} Cài đặt nâng cao (module, lĩnh vực)
+                        </Text>
+                    </div>
+
+                    {showAdvanced && (
+                        <Row gutter={12}>
                         <Col span={12}>
                             <Form.Item
                                 name="moduleCode"
                                 label="Mô-đun ERP"
-                                rules={[{ required: true, message: 'Vui lòng chọn mô-đun!' }]}
+                                tooltip="Module giúp validate tự động các trường bắt buộc khi tạo tài nguyên. Tự điền khi dùng template."
                             >
                                 <Select
                                     showSearch
                                     allowClear
-                                    placeholder="Tìm theo mã mô-đun, tên, lĩnh vực..."
+                                    placeholder="Chọn mô-đun (tùy chọn)..."
                                     optionFilterProp="searchText"
                                     listHeight={360}
                                     filterOption={(input, option) => {
@@ -522,12 +625,11 @@ const ResourceTypeManagement = () => {
                             <Form.Item
                                 name="domainGroup"
                                 label="Nhóm lĩnh vực"
-                                rules={[{ required: true, message: 'Vui lòng chọn lĩnh vực!' }]}
                             >
                                 <Select
                                     showSearch
                                     allowClear
-                                    placeholder="Tìm theo tên lĩnh vực..."
+                                    placeholder="Chọn lĩnh vực (tùy chọn)..."
                                     optionFilterProp="searchText"
                                     listHeight={320}
                                     filterOption={(input, option) => {
@@ -540,6 +642,7 @@ const ResourceTypeManagement = () => {
                             </Form.Item>
                         </Col>
                     </Row>
+                    )}
 
                     <Form.Item
                         name="defaultPricingStrategy"
@@ -667,10 +770,186 @@ const ResourceTypeManagement = () => {
                                 {editingType ? 'Cập nhật' : 'Tạo mới'}
                             </Button>
                             <Button onClick={() => setModalVisible(false)}>Hủy</Button>
+                            <Button icon={<SaveOutlined />} loading={savingTemplate} onClick={saveCurrentAsTemplate}>
+                                Lưu làm template
+                            </Button>
                         </Space>
                     </Form.Item>
                 </Form>
             </Modal>
+
+            {/* ===== THƯ VIỆN TEMPLATE ===== */}
+            <Drawer
+                title={
+                    <Space>
+                        <BookOutlined style={{ color: '#1677ff' }} />
+                        <span>Thư viện Template Loại Tài Nguyên</span>
+                        <Tag color="blue">{typeTemplates.filter(t => t.global).length} hệ thống</Tag>
+                        {typeTemplates.filter(t => !t.global).length > 0 && (
+                            <Tag color="purple">{typeTemplates.filter(t => !t.global).length} của tôi</Tag>
+                        )}
+                    </Space>
+                }
+                placement="right"
+                width={780}
+                open={templateLibraryVisible}
+                onClose={() => { setTemplateLibraryVisible(false); setTemplateLibraryFilter(''); setTemplateActiveTab('all'); }}
+                extra={
+                    <Input.Search
+                        placeholder="Tìm template..."
+                        allowClear
+                        style={{ width: 200 }}
+                        value={templateLibraryFilter}
+                        onChange={e => { setTemplateLibraryFilter(e.target.value); setTemplateActiveTab('all'); }}
+                    />
+                }
+            >
+                {(() => {
+                    const kw = templateLibraryFilter.toLowerCase();
+                    const filtered = typeTemplates.filter(t =>
+                        !kw || t.name.toLowerCase().includes(kw) || (t.description || '').toLowerCase().includes(kw) || (t.domainGroup || '').toLowerCase().includes(kw)
+                    );
+                    const globalOnes = filtered.filter(t => t.global);
+                    const personalOnes = filtered.filter(t => !t.global);
+
+                    // Build domain groups from global templates
+                    const domainGroups = {};
+                    globalOnes.forEach(t => {
+                        const domain = t.domainGroup || 'OTHER';
+                        if (!domainGroups[domain]) domainGroups[domain] = [];
+                        domainGroups[domain].push(t);
+                    });
+                    const domainKeys = Object.keys(domainGroups).sort((a, b) => {
+                        const order = ['SPORTS','HOSPITALITY','HEALTHCARE','PERSONAL_SERVICE','EDUCATION','CORPORATE','EVENTS','TRAVEL_TRANSPORT','ENTERTAINMENT','FOOD_BEVERAGE'];
+                        return (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99);
+                    });
+
+                    const renderTemplateCard = (tpl, isPersonal = false) => {
+                        const cfg = DOMAIN_CONFIG[tpl.domainGroup] || { color: '#1677ff', bg: '#f0f5ff', border: '#adc6ff', label: tpl.domainGroup };
+                        return (
+                            <Col span={12} key={tpl.id}>
+                                <Card
+                                    size="small"
+                                    hoverable
+                                    style={{
+                                        borderColor: isPersonal ? '#722ed1' : cfg.color,
+                                        borderWidth: 1.5,
+                                        borderStyle: isPersonal ? 'dashed' : 'solid',
+                                        background: isPersonal ? '#faf0ff' : cfg.bg,
+                                        height: '100%',
+                                    }}
+                                    bodyStyle={{ paddingBottom: 8 }}
+                                    actions={isPersonal ? [
+                                        <Button type="link" size="small" icon={<CopyOutlined />} key="use" onClick={() => applyTemplate(tpl)}>Dùng</Button>,
+                                        <Popconfirm key="del" title="Xóa template này?" onConfirm={() => deletePersonalTemplate(tpl.id)}>
+                                            <Button type="link" size="small" danger icon={<DeleteOutlined />}>Xóa</Button>
+                                        </Popconfirm>
+                                    ] : [
+                                        <Button type="link" size="small" icon={<CopyOutlined />} key="use"
+                                            style={{ color: cfg.color, fontWeight: 600 }}
+                                            onClick={() => applyTemplate(tpl)}>
+                                            Dùng template này
+                                        </Button>
+                                    ]}
+                                >
+                                    <div style={{ marginBottom: 6 }}>
+                                        <Text strong style={{ fontSize: 13, display: 'block', marginBottom: 4 }}>{tpl.name}</Text>
+                                        {tpl.description && (
+                                            <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
+                                                {tpl.description}
+                                            </Text>
+                                        )}
+                                        <div>
+                                            {(tpl.attributeSchema || []).map(f => (
+                                                <Tag key={f.key} style={{ fontSize: 10, marginBottom: 2, background: '#fff', borderColor: cfg.border, color: cfg.color }}>
+                                                    {f.required ? '* ' : ''}{f.label}
+                                                </Tag>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </Card>
+                            </Col>
+                        );
+                    };
+
+                    // Tabs: Tất cả + từng domain + Template của tôi
+                    const tabItems = [
+                        {
+                            key: 'all',
+                            label: <span>Tất cả <Badge count={globalOnes.length} style={{ backgroundColor: '#1677ff' }} overflowCount={99} /></span>,
+                            children: (
+                                domainKeys.length === 0 ? <Empty description="Không tìm thấy template" /> :
+                                domainKeys.map(domain => {
+                                    const cfg = DOMAIN_CONFIG[domain] || { label: domain, color: '#666', bg: '#fafafa', border: '#d9d9d9' };
+                                    return (
+                                        <div key={domain} style={{ marginBottom: 20 }}>
+                                            <div style={{
+                                                background: cfg.bg,
+                                                border: `1px solid ${cfg.border}`,
+                                                borderRadius: 6,
+                                                padding: '6px 14px',
+                                                marginBottom: 10,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 8,
+                                            }}>
+                                                <div style={{ width: 4, height: 18, borderRadius: 2, background: cfg.color, flexShrink: 0 }} />
+                                                <Text strong style={{ color: cfg.color, fontSize: 13 }}>{cfg.label}</Text>
+                                                <Tag color={cfg.color} style={{ marginLeft: 'auto', fontSize: 11 }}>{domainGroups[domain].length}</Tag>
+                                            </div>
+                                            <Row gutter={[10, 10]}>
+                                                {domainGroups[domain].map(tpl => renderTemplateCard(tpl, false))}
+                                            </Row>
+                                        </div>
+                                    );
+                                })
+                            ),
+                        },
+                        ...domainKeys.map(domain => {
+                            const cfg = DOMAIN_CONFIG[domain] || { label: domain, color: '#666' };
+                            return {
+                                key: domain,
+                                label: <span style={{ color: cfg.color }}>{cfg.label} <Badge count={domainGroups[domain]?.length || 0} style={{ backgroundColor: cfg.color }} overflowCount={99} /></span>,
+                                children: (
+                                    <Row gutter={[10, 10]}>
+                                        {(domainGroups[domain] || []).map(tpl => renderTemplateCard(tpl, false))}
+                                    </Row>
+                                ),
+                            };
+                        }),
+                        {
+                            key: 'personal',
+                            label: (
+                                <span>
+                                    <UserOutlined /> Template của tôi
+                                    {personalOnes.length > 0 && <Badge count={personalOnes.length} style={{ backgroundColor: '#722ed1', marginLeft: 4 }} />}
+                                </span>
+                            ),
+                            children: personalOnes.length === 0 ? (
+                                <Empty description="Chưa có template cá nhân" image={Empty.PRESENTED_IMAGE_SIMPLE}>
+                                    <Text type="secondary" style={{ fontSize: 12 }}>
+                                        Tạo loại tài nguyên → nhấn "Lưu làm template" để thêm vào đây
+                                    </Text>
+                                </Empty>
+                            ) : (
+                                <Row gutter={[10, 10]}>
+                                    {personalOnes.map(tpl => renderTemplateCard(tpl, true))}
+                                </Row>
+                            ),
+                        },
+                    ];
+
+                    return (
+                        <Tabs
+                            activeKey={templateActiveTab}
+                            onChange={setTemplateActiveTab}
+                            items={tabItems}
+                            size="small"
+                            tabBarStyle={{ marginBottom: 16 }}
+                        />
+                    );
+                })()}
+            </Drawer>
         </div>
     );
 };

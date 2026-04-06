@@ -8,9 +8,9 @@ import {
     PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined,
     ReloadOutlined, ClockCircleOutlined, CalendarOutlined,
     SettingOutlined, MinusCircleOutlined, InfoCircleOutlined, UploadOutlined, PictureOutlined, DownloadOutlined, PrinterOutlined,
-    ArrowLeftOutlined, ArrowRightOutlined, StarOutlined
+    ArrowLeftOutlined, ArrowRightOutlined, StarOutlined, SaveOutlined
 } from '@ant-design/icons';
-import { moduleAPI, resourceAPI, resourceTypeAPI, materialAPI } from '../../services/api';
+import { moduleAPI, resourceAPI, resourceTypeAPI, materialAPI, typeTemplateAPI } from '../../services/api';
 import './ResourceManagement.css';
 
 const { Option } = Select;
@@ -85,6 +85,8 @@ const ResourceManagement = () => {
     const [uploadedGalleryUrls, setUploadedGalleryUrls] = useState([]);
     const [gallerySlideIndex, setGallerySlideIndex] = useState(0);
     const [moduleCatalog, setModuleCatalog] = useState([]);
+    const [selectedModuleTemplate, setSelectedModuleTemplate] = useState(null);
+    const [savingTemplate, setSavingTemplate] = useState(false);
     const [typeMaterialsPreview, setTypeMaterialsPreview] = useState([]);
     const [typeMaterialsLoading, setTypeMaterialsLoading] = useState(false);
     const [materialQuickModalVisible, setMaterialQuickModalVisible] = useState(false);
@@ -460,6 +462,30 @@ const ResourceManagement = () => {
         }
     }, []);
 
+    const saveCurrentAsTemplate = async () => {
+        const values = typeForm.getFieldsValue();
+        if (!values.name) { message.warning('Nhập tên loại trước khi lưu template'); return; }
+        setSavingTemplate(true);
+        try {
+            await typeTemplateAPI.create({
+                name: values.name,
+                description: values.description || '',
+                moduleCode: values.moduleCode,
+                domainGroup: values.domainGroup,
+                icon: values.icon,
+                color: values.color,
+                defaultPricingStrategy: values.defaultPricingStrategy,
+                attributeSchema: values.attributeSchema || [],
+            });
+            message.success('Đã lưu làm template cá nhân! Mở "Loại tài nguyên" → "Thư viện template" để xem.');
+        } catch (e) {
+            message.error('Không thể lưu template');
+        } finally {
+            setSavingTemplate(false);
+        }
+    };
+
+
     const getTypeConfig = (typeCode) => {
         return resourceTypes.find(t => t.code === typeCode);
     };
@@ -553,6 +579,7 @@ const ResourceManagement = () => {
                 status: 'ACTIVE'
             });
         }
+        setSelectedModuleTemplate(null);
         setTypeModalVisible(true);
     };
 
@@ -806,31 +833,37 @@ const ResourceManagement = () => {
                                 rules={field.required ? [{ required: true, message: `Vui lòng nhập ${field.label}` }] : []}
                                 tooltip={field.description}
                             >
-                                {field.inputType === 'select' ? (
-                                    <Select
-                                        placeholder={`Chọn ${field.label.toLowerCase()}`}
-                                        showSearch
-                                        allowClear
-                                    >
-                                        {field.options?.map(opt => (
-                                            <Option key={opt} value={opt}>{opt}</Option>
-                                        ))}
-                                    </Select>
-                                ) : field.inputType === 'number' ? (
-                                    <InputNumber
-                                        min={0}
-                                        style={{ width: '100%' }}
-                                        placeholder={`Nhập ${field.label.toLowerCase()}`}
-                                        formatter={value => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                                        parser={value => value.replace(/\$\s?|(,*)/g, '')}
-                                    />
-                                ) : field.inputType === 'boolean' ? (
-                                    <Switch checkedChildren="Có" unCheckedChildren="Không" />
-                                ) : field.inputType === 'textarea' ? (
-                                    <TextArea rows={2} placeholder={`Nhập ${field.label.toLowerCase()}`} />
-                                ) : (
-                                    <Input placeholder={`Nhập ${field.label.toLowerCase()}`} />
-                                )}
+                                {(() => {
+                                    const t = (field.inputType || '').toLowerCase();
+                                    if (t === 'select' || t === 'multi_select') return (
+                                        <Select
+                                            placeholder={`Chọn ${field.label.toLowerCase()}`}
+                                            showSearch
+                                            allowClear
+                                            mode={t === 'multi_select' ? 'multiple' : undefined}
+                                        >
+                                            {field.options?.map(opt => (
+                                                <Option key={opt} value={opt}>{opt}</Option>
+                                            ))}
+                                        </Select>
+                                    );
+                                    if (t === 'number') return (
+                                        <InputNumber
+                                            min={0}
+                                            style={{ width: '100%' }}
+                                            placeholder={`Nhập ${field.label.toLowerCase()}`}
+                                            formatter={value => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                                            parser={value => value.replace(/\$\s?|(,*)/g, '')}
+                                        />
+                                    );
+                                    if (t === 'boolean') return (
+                                        <Switch checkedChildren="Có" unCheckedChildren="Không" />
+                                    );
+                                    if (t === 'textarea') return (
+                                        <TextArea rows={2} placeholder={`Nhập ${field.label.toLowerCase()}`} />
+                                    );
+                                    return <Input placeholder={`Nhập ${field.label.toLowerCase()}`} />;
+                                })()}
                             </Form.Item>
                         </Col>
                     ))}
@@ -1681,7 +1714,7 @@ const ResourceManagement = () => {
                 }
                 open={typeModalVisible}
                 onOk={() => typeForm.submit()}
-                onCancel={() => { setTypeModalVisible(false); typeForm.resetFields(); }}
+                onCancel={() => { setTypeModalVisible(false); typeForm.resetFields(); setSelectedModuleTemplate(null); }}
                 width={900}
                 okText="Lưu"
                 cancelText="Hủy"
@@ -1759,8 +1792,7 @@ const ResourceManagement = () => {
                         <Col span={12}>
                             <Form.Item
                                 name="moduleCode"
-                                label="Mô-đun ERP"
-                                rules={[{ required: true, message: 'Vui lòng chọn mô-đun' }]}
+                                label="Mô-đun ERP (tùy chọn)"
                             >
                                 <Select
                                     showSearch
@@ -1774,6 +1806,18 @@ const ResourceManagement = () => {
                                         const selected = moduleCatalog.find((item) => item.moduleCode === value);
                                         if (selected?.domainGroup) {
                                             typeForm.setFieldValue('domainGroup', selected.domainGroup);
+                                        }
+                                        if (selected?.templateFields?.length > 0) {
+                                            const currentSchema = typeForm.getFieldValue('attributeSchema') || [];
+                                            if (currentSchema.length === 0) {
+                                                typeForm.setFieldValue('attributeSchema', selected.templateFields);
+                                                message.success(`Đã tự động điền ${selected.templateFields.length} trường từ template module "${selected.name}"`);
+                                                setSelectedModuleTemplate(null);
+                                            } else {
+                                                setSelectedModuleTemplate(selected);
+                                            }
+                                        } else {
+                                            setSelectedModuleTemplate(null);
                                         }
                                     }}
                                 />
@@ -1806,6 +1850,40 @@ const ResourceManagement = () => {
                             </Tooltip>
                         </Space>
                     </Divider>
+
+                    {selectedModuleTemplate && (
+                        <Alert
+                            message={`Template từ module "${selectedModuleTemplate.name}"`}
+                            description={
+                                <Space>
+                                    <Text>Module này có {selectedModuleTemplate.templateFields?.length} trường gợi ý. Áp dụng sẽ thêm các trường chưa có vào schema hiện tại.</Text>
+                                    <Button
+                                        size="small"
+                                        type="primary"
+                                        onClick={() => {
+                                            const currentSchema = typeForm.getFieldValue('attributeSchema') || [];
+                                            const newFields = (selectedModuleTemplate.templateFields || []).filter(
+                                                f => !currentSchema.some(c => c.key === f.key)
+                                            );
+                                            if (newFields.length > 0) {
+                                                typeForm.setFieldValue('attributeSchema', [...currentSchema, ...newFields]);
+                                                message.success(`Đã thêm ${newFields.length} trường từ template module`);
+                                            } else {
+                                                message.info('Tất cả trường template đã có trong schema');
+                                            }
+                                            setSelectedModuleTemplate(null);
+                                        }}
+                                    >
+                                        Áp dụng template
+                                    </Button>
+                                    <Button size="small" onClick={() => setSelectedModuleTemplate(null)}>Bỏ qua</Button>
+                                </Space>
+                            }
+                            type="warning"
+                            showIcon
+                            style={{ marginBottom: 16 }}
+                        />
+                    )}
 
                     <Form.Item noStyle shouldUpdate>
                         {({ getFieldValue }) => {
@@ -1906,8 +1984,8 @@ const ResourceManagement = () => {
                                                     }
                                                 >
                                                     {({ getFieldValue }) => {
-                                                        const inputType = getFieldValue(['attributeSchema', name, 'inputType']);
-                                                        if (inputType === 'select') {
+                                        const inputType = (getFieldValue(['attributeSchema', name, 'inputType']) || '').toLowerCase();
+                                        if (inputType === 'select' || inputType === 'multi_select') {
                                                             return (
                                                                 <Form.Item
                                                                     {...restField}
@@ -1941,8 +2019,19 @@ const ResourceManagement = () => {
                             </>
                         )}
                     </Form.List>
+
+                    <Divider dashed />
+                    <Button
+                        icon={<SaveOutlined />}
+                        loading={savingTemplate}
+                        onClick={saveCurrentAsTemplate}
+                        style={{ width: '100%' }}
+                    >
+                        Lưu cấu hình này làm template cá nhân
+                    </Button>
                 </Form>
             </Modal>
+
         </div>
     );
 };

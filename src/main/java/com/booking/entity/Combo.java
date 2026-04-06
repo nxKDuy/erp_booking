@@ -1,6 +1,7 @@
 package com.booking.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.TenantId;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -23,6 +24,10 @@ public class Combo {
     @GeneratedValue(strategy = GenerationType.UUID)
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
+
+    @TenantId
+    @Column(name = "tenant_id")
+    private String tenantId;
 
     @Column(name = "name", nullable = false, length = 255)
     private String name;
@@ -240,4 +245,8 @@ public class Combo {
     public void setOwner(User owner) {
         this.owner = owner;
     }
+    public String getTenantId() { return tenantId; }
+
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 }
+

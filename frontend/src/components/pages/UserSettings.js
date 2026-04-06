@@ -59,30 +59,7 @@ const UserSettings = () => {
         loadProfile();
     }, []);
 
-    useEffect(() => {
-        if (!isAdmin) return;
 
-        const loadRegistrationSettings = async () => {
-            try {
-                const settings = await authAPI.getRegistrationSettings();
-                registrationForm.setFieldsValue({
-                    publicEnabled: !!settings?.publicEnabled,
-                    inviteCode: settings?.inviteCode || '',
-                });
-            } catch (error) {
-                if (String(error?.message || '').includes('404')) {
-                    registrationForm.setFieldsValue({
-                        publicEnabled: false,
-                        inviteCode: '',
-                    });
-                    return;
-                }
-                messageApi.error(error.message || 'Không tải được cấu hình đăng ký');
-            }
-        };
-
-        loadRegistrationSettings();
-    }, [isAdmin, registrationForm, messageApi]);
 
     // Cập nhật thông tin cá nhân
     const handleUpdateProfile = async (values) => {
@@ -125,21 +102,7 @@ const UserSettings = () => {
         }
     };
 
-    const handleSaveRegistrationSettings = async (values) => {
-        setRegistrationLoading(true);
-        try {
-            const payload = {
-                publicEnabled: !!values.publicEnabled,
-                inviteCode: values.inviteCode || '',
-            };
-            await authAPI.updateRegistrationSettings(payload);
-            messageApi.success('Đã lưu cấu hình đăng ký tài khoản');
-        } catch (error) {
-            messageApi.error(error.message || 'Không lưu được cấu hình đăng ký');
-        } finally {
-            setRegistrationLoading(false);
-        }
-    };
+
 
     const tabItems = [
         {
@@ -265,56 +228,7 @@ const UserSettings = () => {
         },
     ];
 
-    if (isAdmin) {
-        tabItems.push({
-            key: 'registration-settings',
-            label: 'Cấu hình đăng ký',
-            forceRender: true,
-            children: (
-                <Form
-                    form={registrationForm}
-                    layout="vertical"
-                    onFinish={handleSaveRegistrationSettings}
-                    style={{ maxWidth: 700 }}
-                >
-                    <Alert
-                        type="info"
-                        showIcon
-                        style={{ marginBottom: 12 }}
-                        message="Bật/Tắt đăng ký công khai"
-                        description="Khi tắt đăng ký công khai, người dùng phải nhập đúng mã mời để đăng ký."
-                    />
 
-                    <Row gutter={16}>
-                        <Col span={12}>
-                            <Form.Item name="publicEnabled" label="Cho phép đăng ký công khai" valuePropName="checked">
-                                <Switch checkedChildren="Bật" unCheckedChildren="Tắt" />
-                            </Form.Item>
-                        </Col>
-                        <Col span={12}>
-                            <Form.Item noStyle shouldUpdate={(prev, next) => prev.publicEnabled !== next.publicEnabled}>
-                                {({ getFieldValue }) => !getFieldValue('publicEnabled') && (
-                                    <Form.Item
-                                        name="inviteCode"
-                                        label="Mã mời đăng ký"
-                                        tooltip="Khi tắt đăng ký công khai, người dùng phải nhập mã này"
-                                    >
-                                        <Input placeholder="Ví dụ: CKBOOKING2026" />
-                                    </Form.Item>
-                                )}
-                            </Form.Item>
-                        </Col>
-                    </Row>
-
-                    <Form.Item>
-                        <Button type="primary" htmlType="submit" loading={registrationLoading} icon={<SaveOutlined />}>
-                            Lưu cấu hình đăng ký
-                        </Button>
-                    </Form.Item>
-                </Form>
-            ),
-        });
-    }
 
     return (
         <div style={{ padding: '24px' }}>

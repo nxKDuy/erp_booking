@@ -1,6 +1,7 @@
 package com.booking.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.TenantId;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -21,6 +22,10 @@ public class ResourceType {
     @GeneratedValue(strategy = GenerationType.UUID)
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
+
+    @TenantId
+    @Column(name = "tenant_id")
+    private String tenantId;
 
     /**
      * Mã loại tài nguyên (unique key)
@@ -260,4 +265,8 @@ public class ResourceType {
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
     }
+    public String getTenantId() { return tenantId; }
+
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 }
+

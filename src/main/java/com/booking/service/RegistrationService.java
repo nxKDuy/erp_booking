@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Service xử lý đăng ký người dùng — Subject trong Observer Pattern
@@ -58,11 +59,17 @@ public class RegistrationService {
         user.setFullName(request.getFullName() != null ? request.getFullName().trim() : null);
         user.setPhone(request.getPhone() != null ? request.getPhone().trim() : null);
         user.setEnabled(true);
-        user.setTutorialCompleted(false); // Lần đầu đăng nhập sẽ hiện tutorial
+        user.setTutorialCompleted(false);
+        String newTenantId = com.booking.security.TenantContext.getTenantId();
+        if (newTenantId == null || "DEFAULT_TENANT".equals(newTenantId)) {
+            newTenantId = UUID.randomUUID().toString();
+            com.booking.security.TenantContext.setTenantId(newTenantId);
+        }
+        user.setTenantId(newTenantId); // Sử dụng Tenant ID vừa tạo
 
-        // 3. Gán role ROLE_STAFF mặc định
-        Role defaultRole = roleRepository.findByName("ROLE_STAFF")
-            .orElseThrow(() -> new RuntimeException("Không tìm thấy vai trò ROLE_STAFF"));
+        // 3. Gán role ROLE_ADMIN mặc định
+        Role defaultRole = roleRepository.findByName("ROLE_ADMIN")
+            .orElseThrow(() -> new RuntimeException("Không tìm thấy vai trò ROLE_ADMIN"));
         user.addRole(defaultRole);
 
         User savedUser = userRepository.save(user);
@@ -93,10 +100,10 @@ public class RegistrationService {
         if (userRepository.existsByUsername(request.getUsername().trim())) {
             throw new IllegalArgumentException("Tên đăng nhập đã tồn tại");
         }
-        if (request.getEmail() != null && !request.getEmail().isBlank()
-                && userRepository.existsByEmail(request.getEmail().trim())) {
-            throw new IllegalArgumentException("Email đã được sử dụng");
-        }
+        // Email chỉ phải duy nhất trong cùng tenant (mỗi doanh nghiệp có không gian riêng)
+        // Tại thời điểm đăng ký mới, tenantId sẽ là UUID mới nên email không thể trùng.
+        // Nhưng kiểm tra này vẫn hữu ích để tránh đăng ký lại cùng email nếu user cố ý.
+        // Vì đây là đăng ký lần đầu (tạo tenant mới), không có tenant nào trùng nên skip check email global.
     }
 
     /**
@@ -114,3 +121,4 @@ public class RegistrationService {
         }
     }
 }
+

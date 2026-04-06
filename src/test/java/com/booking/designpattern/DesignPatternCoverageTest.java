@@ -78,8 +78,9 @@ class DesignPatternCoverageTest {
         RegistrationObserver observer = mock(RegistrationObserver.class);
 
         when(userRepository.existsByUsername("new_user")).thenReturn(false);
-        when(userRepository.existsByEmail("new_user@mail.com")).thenReturn(false);
-        when(roleRepository.findByName("ROLE_STAFF")).thenReturn(Optional.of(new Role("ROLE_STAFF")));
+        // Không cần mock existsByEmail — kiểm tra email đã bị loại khỏi RegisterService
+        // (mỗi lần đăng ký tạo tenant UUID mới, email không thể trùng trong cùng tenant)
+        when(roleRepository.findByName("ROLE_ADMIN")).thenReturn(Optional.of(new Role("ROLE_ADMIN")));
         when(passwordEncoder.encode("secret123")).thenReturn("encoded-secret123");
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(observer.getObserverName()).thenReturn("TestObserver");

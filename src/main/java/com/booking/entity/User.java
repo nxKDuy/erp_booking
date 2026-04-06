@@ -1,6 +1,7 @@
 package com.booking.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.TenantId;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
@@ -17,6 +18,10 @@ public class User {
     @GeneratedValue(strategy = GenerationType.UUID)
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
+
+    @TenantId
+    @Column(name = "tenant_id")
+    private String tenantId;
 
     @Column(name = "username", nullable = false, unique = true, length = 50)
     private String username;
@@ -183,4 +188,8 @@ public class User {
     public void addRole(Role role) {
         this.roles.add(role);
     }
+    public String getTenantId() { return tenantId; }
+
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 }
+

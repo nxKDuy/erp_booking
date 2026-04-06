@@ -5,6 +5,7 @@ import com.booking.entity.Role;
 import com.booking.entity.User;
 import com.booking.repository.RoleRepository;
 import com.booking.repository.UserRepository;
+import com.booking.security.TenantContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -24,7 +25,6 @@ import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -83,7 +83,9 @@ public class UserController {
     }
 
     /**
-     * Admin tạo tài khoản nhân viên trực tiếp (không cần mã mời)
+     * Admin tạo tài khoản nhân viên trực tiếp (không cần mã mời).
+     * Staff được tạo sẽ dùng chung tenantId với admin đang login,
+     * đảm bảo cùng bộ dữ liệu trong một tenant.
      */
     @PostMapping("/staff")
     @PreAuthorize("hasRole('ADMIN')")
@@ -100,11 +102,14 @@ public class UserController {
         if (password.length() < 6) {
             return ResponseEntity.badRequest().body(Map.of("message", "Mật khẩu phải ít nhất 6 ký tự"));
         }
+        // Username là globally unique (dùng để login toàn hệ thống)
         if (userRepository.existsByUsername(username)) {
             return ResponseEntity.badRequest().body(Map.of("message", "Tên đăng nhập đã tồn tại"));
         }
-        if (!email.isBlank() && userRepository.existsByEmail(email)) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Email đã được sử dụng"));
+        // Email chỉ phải unique trong cùng tenant — các tenant khác nhau được phép dùng cùng email
+        String currentTenantId = TenantContext.getTenantId();
+        if (!email.isBlank() && userRepository.existsByEmailAndTenantId(email, currentTenantId)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Email đã được sử dụng trong tổ chức này"));
         }
 
         Role staffRole = roleRepository.findByName("ROLE_STAFF")
@@ -118,6 +123,8 @@ public class UserController {
         user.setPhone(phone.isBlank() ? null : phone);
         user.setEnabled(true);
         user.setTutorialCompleted(false);
+        // Gán tenantId của admin hiện tại — staff dùng chung dữ liệu với admin cha
+        user.setTenantId(currentTenantId);
         user.addRole(staffRole);
 
         User saved = userRepository.save(user);

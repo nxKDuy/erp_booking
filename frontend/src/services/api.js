@@ -238,6 +238,16 @@ export const moduleAPI = {
 };
 
 /**
+ * Resource Type Template API - Thư viện template loại tài nguyên
+ */
+export const typeTemplateAPI = {
+    getAll: () => fetchAPI('/api/type-templates'),
+    create: (data) => fetchAPI('/api/type-templates', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id, data) => fetchAPI(`/api/type-templates/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id) => fetchAPI(`/api/type-templates/${id}`, { method: 'DELETE' }),
+};
+
+/**
  * Resource API - Tài nguyên
  */
 export const resourceAPI = {

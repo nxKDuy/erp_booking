@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Card, Typography, message, Space, Alert } from 'antd';
+import { Form, Input, Button, Card, Typography, message, Space } from 'antd';
 import {
     UserOutlined,
     LockOutlined,
@@ -16,7 +16,6 @@ const { Title, Text } = Typography;
 
 const Register = () => {
     const [loading, setLoading] = useState(false);
-    const [inviteRequired, setInviteRequired] = useState(true);
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -24,19 +23,6 @@ const Register = () => {
             navigate('/', { replace: true });
         }
     }, [navigate]);
-
-    useEffect(() => {
-        const loadRegistrationMode = async () => {
-            try {
-                const mode = await authAPI.getRegistrationMode();
-                setInviteRequired(!!mode?.inviteRequired);
-            } catch (error) {
-                setInviteRequired(true);
-            }
-        };
-
-        loadRegistrationMode();
-    }, []);
 
     const onFinish = async (values) => {
         setLoading(true);
@@ -48,7 +34,6 @@ const Register = () => {
                 email: values.email ? values.email.trim() : values.email,
                 fullName: values.fullName ? values.fullName.trim() : values.fullName,
                 phone: values.phone ? values.phone.trim() : values.phone,
-                inviteCode: values.inviteCode ? values.inviteCode.trim() : values.inviteCode,
             });
             message.success('Đăng ký thành công! Vui lòng đăng nhập.');
             navigate('/login');
@@ -91,15 +76,6 @@ const Register = () => {
                         </div>
                         <Title level={2} style={{ marginBottom: 0 }}>Đăng ký tài khoản</Title>
                         <Text type="secondary">Hệ thống quản lý đặt lịch</Text>
-                        <Alert
-                            type="info"
-                            showIcon
-                            style={{ marginTop: 12, textAlign: 'left' }}
-                            message="Lưu ý"
-                            description={inviteRequired
-                                ? 'Đăng ký công khai hiện đang tắt, bạn cần mã mời từ quản trị viên hoặc nhờ quản trị viên tạo tài khoản nhân viên trực tiếp trong màn Nhân sự.'
-                                : 'Đăng ký công khai hiện đang bật, bạn có thể đăng ký trực tiếp mà không cần mã mời.'}
-                        />
                     </div>
 
                     <Form
@@ -169,18 +145,6 @@ const Register = () => {
                             />
                         </Form.Item>
 
-                        {inviteRequired && (
-                            <Form.Item
-                                name="inviteCode"
-                                tooltip="Quản trị viên cấp mã này khi cho phép tạo tài khoản nhân viên"
-                                rules={[{ required: true, message: 'Vui lòng nhập mã mời!' }]}
-                            >
-                                <Input
-                                    prefix={<SafetyCertificateOutlined />}
-                                    placeholder="Mã mời"
-                                />
-                            </Form.Item>
-                        )}
 
                         <Form.Item
                             name="password"

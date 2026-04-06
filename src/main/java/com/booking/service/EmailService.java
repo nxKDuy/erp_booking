@@ -40,7 +40,7 @@ public class EmailService {
      * Gửi email đơn giản
      */
     public void sendSimpleEmail(String to, String subject, String text) {
-        validateMailConfiguration();
+        if (!isMailConfigured()) return;
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(fromEmail);
@@ -65,7 +65,7 @@ public class EmailService {
      * Gửi email HTML
      */
     public void sendHtmlEmail(String to, String subject, String htmlContent) {
-        validateMailConfiguration();
+        if (!isMailConfigured()) return;
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
@@ -143,13 +143,16 @@ public class EmailService {
         logRepository.save(log);
     }
 
-    private void validateMailConfiguration() {
+    private boolean isMailConfigured() {
         if (fromEmail == null || fromEmail.isBlank() || "your-email@gmail.com".equalsIgnoreCase(fromEmail.trim())) {
-            throw new IllegalStateException("MAIL_USERNAME chưa cấu hình đúng (đang là placeholder)");
+            logger.warn("[EmailService] MAIL_USERNAME chưa cấu hình, bỏ qua gửi email");
+            return false;
         }
         if (mailPassword == null || mailPassword.isBlank()
                 || "your-app-password".equalsIgnoreCase(mailPassword.trim())) {
-            throw new IllegalStateException("MAIL_PASSWORD chưa cấu hình đúng (đang là placeholder App Password)");
+            logger.warn("[EmailService] MAIL_PASSWORD chưa cấu hình, bỏ qua gửi email");
+            return false;
         }
+        return true;
     }
 }

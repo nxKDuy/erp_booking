@@ -23,8 +23,17 @@ public class OwnerScopeService {
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy người dùng: " + username));
     }
 
+    /**
+     * Trả về "owner" có phạm vi dữ liệu phù hợp:
+     * - Nếu là ADMIN → chính user đó làm owner.
+     * - Nếu chỉ là STAFF → tìm admin đầu tiên cùng tenantId để làm owner chung.
+     *
+     * Lưu ý: KHÔNG hardcode username "admin" — phải tìm theo tenantId
+     * để đảm bảo đúng phân tách dữ liệu đa tenant.
+     */
     public User getScopedOwner() {
         User currentUser = getCurrentUser();
+
         boolean isStaffOnly = currentUser.getRoles().stream()
                 .map(Role::getName)
                 .anyMatch("ROLE_STAFF"::equals)
@@ -33,7 +42,13 @@ public class OwnerScopeService {
                         .noneMatch("ROLE_ADMIN"::equals);
 
         if (isStaffOnly) {
-            return userRepository.findByUsername("admin").orElse(currentUser);
+            String tenantId = currentUser.getTenantId();
+            if (tenantId != null) {
+                return userRepository.findFirstAdminByTenantId(tenantId)
+                        .orElse(currentUser);
+            }
+            // Fallback nếu staff không có tenantId (dữ liệu cũ)
+            return currentUser;
         }
 
         return currentUser;
@@ -42,4 +57,4 @@ public class OwnerScopeService {
     public UUID getScopedOwnerId() {
         return getScopedOwner().getId();
     }
-}
+}

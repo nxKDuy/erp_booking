@@ -10,7 +10,6 @@ public class RegisterRequest {
     private String email;
     private String fullName;
     private String phone;
-    private String inviteCode;
 
     public RegisterRequest() {
     }
@@ -63,11 +62,4 @@ public class RegisterRequest {
         this.phone = phone;
     }
 
-    public String getInviteCode() {
-        return inviteCode;
-    }
-
-    public void setInviteCode(String inviteCode) {
-        this.inviteCode = inviteCode;
-    }
 }

@@ -32,7 +32,8 @@ public class DataSeeder {
                         ComboRepository comboRepository,
                         MaterialRepository materialRepository,
                         BookingRepository bookingRepository,
-                        SystemLogRepository systemLogRepository) {
+                        SystemLogRepository systemLogRepository,
+                        com.booking.repository.ResourceTypeTemplateRepository templateRepository) {
 
                 return args -> {
                         System.out.println("=== KHOI TAO DU LIEU CO BAN ===");
@@ -81,15 +82,24 @@ public class DataSeeder {
                         System.out.println("Da dam bao vai tro: ROLE_ADMIN, ROLE_STAFF");
 
                         // ===== TẠO/ĐẢM BẢO USERS MẪU =====
+                        // TenantId cố định cho admin mặc định — mọi dữ liệu seed đi kèm với tenant này
+                        final String DEFAULT_TENANT_ID = "DEFAULT_TENANT";
+
                         User admin = userRepository.findByUsername("admin").orElseGet(() -> {
                                 User u = new User("admin", passwordEncoder.encode("123456"));
                                 u.setFullName("Quản trị viên");
                                 u.setEmail("admin@booking.com");
                                 u.setPhone("0901234567");
                                 u.setTutorialCompleted(true);
+                                u.setTenantId(DEFAULT_TENANT_ID); // Tenant cố định cho seeded admin
                                 u.addRole(adminRole);
                                 return userRepository.save(u);
                         });
+                        // Đảm bảo admin hiện tại có tenantId (với DB cũ chưa set)
+                        if (admin.getTenantId() == null) {
+                                admin.setTenantId(DEFAULT_TENANT_ID);
+                                admin = userRepository.save(admin);
+                        }
 
                         userRepository.findByUsername("staff").orElseGet(() -> {
                                 User u = new User("staff", passwordEncoder.encode("123456"));
@@ -97,16 +107,33 @@ public class DataSeeder {
                                 u.setEmail("staff@booking.com");
                                 u.setPhone("0912345678");
                                 u.setTutorialCompleted(true);
+                                u.setTenantId(DEFAULT_TENANT_ID); // Staff cùng tenant với default admin
                                 u.addRole(staffRole);
                                 return userRepository.save(u);
                         });
 
                         // Đồng bộ dữ liệu cũ: bất kỳ user nào chưa có ROLE_ADMIN thì gán ROLE_STAFF
+                        // Đồng thời backfill tenantId cho user cũ chưa có tenant
+                        final User finalAdmin = admin;
                         userRepository.findAll().forEach(u -> {
                                 boolean hasAdmin = u.getRoles().stream().anyMatch(r -> "ROLE_ADMIN".equals(r.getName()));
                                 boolean hasStaff = u.getRoles().stream().anyMatch(r -> "ROLE_STAFF".equals(r.getName()));
+                                boolean changed = false;
                                 if (!hasAdmin && !hasStaff) {
                                         u.addRole(staffRole);
+                                        changed = true;
+                                }
+                                // Backfill tenantId cho user chưa có
+                                if (u.getTenantId() == null) {
+                                        if (hasAdmin) {
+                                                u.setTenantId(DEFAULT_TENANT_ID);
+                                        } else {
+                                                // Staff cũ chưa có tenant — gán cùng tenant với admin mặc định
+                                                u.setTenantId(finalAdmin.getTenantId());
+                                        }
+                                        changed = true;
+                                }
+                                if (changed) {
                                         userRepository.save(u);
                                 }
                         });
@@ -387,6 +414,8 @@ public class DataSeeder {
                         }
 
                         seedMultiDomainCatalog(admin, resourceTypeRepository, resourceRepository, materialRepository);
+
+                        seedGlobalTemplates(templateRepository);
 
                         System.out.println("=== HOAN TAT KHOI TAO DU LIEU CO BAN ===");
                 };
@@ -945,5 +974,314 @@ public class DataSeeder {
                 }
 
                 return attributes;
+        }
+
+        // =========================================================
+        // SEED GLOBAL RESOURCE TYPE TEMPLATES
+        // =========================================================
+        private void seedGlobalTemplates(com.booking.repository.ResourceTypeTemplateRepository repo) {
+                System.out.println("Bat dau kiem tra va seed global resource type templates...");
+
+                // ===== THE THAO =====
+                ensureGlobalTemplate(repo, "San bong da (5 nguoi)", "SPORTS_MODULE", "SPORTS",
+                        "TrophyOutlined", "#389e0d", "HOURLY", "San bong da mini 5 vs 5, mat co nhan tao, co den",
+                        List.of(
+                                Map.of("key","surfaceType","label","Loai mat san","inputType","select","required",true,
+                                        "options",List.of("Co nhan tao","Co tu nhien","Xi mang","Dat nen")),
+                                Map.of("key","area","label","Dien tich (m2)","inputType","number","required",false),
+                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
+                                Map.of("key","capacity","label","Suc chua toi da (nguoi)","inputType","number","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "San bong da (7 nguoi)", "SPORTS_MODULE", "SPORTS",
+                        "TrophyOutlined", "#237804", "HOURLY", "San bong da 7 vs 7, kich thuoc trung binh",
+                        List.of(
+                                Map.of("key","surfaceType","label","Loai mat san","inputType","select","required",true,
+                                        "options",List.of("Co nhan tao","Co tu nhien","Xi mang")),
+                                Map.of("key","area","label","Dien tich (m2)","inputType","number","required",false),
+                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
+                                Map.of("key","hasLocker","label","Co tu do","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "San tennis", "SPORTS_MODULE", "SPORTS",
+                        "TrophyOutlined", "#52c41a", "HOURLY", "San tennis tieu chuan, nen cung hoac dat nen",
+                        List.of(
+                                Map.of("key","courtType","label","Loai nen san","inputType","select","required",true,
+                                        "options",List.of("Nen cung (Hard)","Dat nen (Clay)","Co (Grass)","Tham (Carpet)")),
+                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
+                                Map.of("key","isIndoor","label","San trong nha","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "San cau long / Pickleball", "SPORTS_MODULE", "SPORTS",
+                        "TrophyOutlined", "#73d13d", "HOURLY", "San cau long tieu chuan BWWF, nen go hoac epoxy",
+                        List.of(
+                                Map.of("key","floorType","label","Loai san","inputType","select","required",true,
+                                        "options",List.of("Go","Epoxy","Be tong","Cao su")),
+                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
+                                Map.of("key","isAirCon","label","Co dieu hoa","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Ho boi", "SPORTS_MODULE", "SPORTS",
+                        "TrophyOutlined", "#096dd9", "HOURLY", "Ho boi co dinh hoac ngoai troi, tinh theo gio vao cua",
+                        List.of(
+                                Map.of("key","poolType","label","Loai ho","inputType","select","required",true,
+                                        "options",List.of("Ho trong nha","Ho ngoai troi","Ho vo cuc","Ho tre em")),
+                                Map.of("key","laneCount","label","So lane boi","inputType","number","required",false),
+                                Map.of("key","depthMeter","label","Do sau (m)","inputType","number","required",false)
+                        ));
+
+                // ===== LUU TRU =====
+                ensureGlobalTemplate(repo, "Phong khach san tieu chuan", "HOTEL_MODULE", "HOSPITALITY",
+                        "HomeOutlined", "#fa8c16", "DAILY", "Phong Standard, tinh gia theo dem",
+                        List.of(
+                                Map.of("key","roomClass","label","Hang phong","inputType","select","required",true,
+                                        "options",List.of("Tieu chuan","Cao cap","Hang sang")),
+                                Map.of("key","bedType","label","Loai giuong","inputType","select","required",true,
+                                        "options",List.of("Single","Double","King","Twin","Queen")),
+                                Map.of("key","maxGuest","label","So khach toi da","inputType","number","required",true),
+                                Map.of("key","hasBalcony","label","Co ban cong","inputType","boolean","required",false),
+                                Map.of("key","view","label","Huong nhin","inputType","select","required",false,
+                                        "options",List.of("Thanh pho","Bien","Nui","Ho boi","Vuon"))
+                        ));
+                ensureGlobalTemplate(repo, "Phong VIP / Suite", "HOTEL_MODULE", "HOSPITALITY",
+                        "HomeOutlined", "#d46b08", "DAILY", "Phong Suite cao cap, dich vu rieng biet",
+                        List.of(
+                                Map.of("key","suiteType","label","Loai suite","inputType","select","required",true,
+                                        "options",List.of("Junior Suite","Senior Suite","Presidential Suite","Penthouse")),
+                                Map.of("key","areaSqm","label","Dien tich (m2)","inputType","number","required",false),
+                                Map.of("key","hasJacuzzi","label","Co bon tam Jacuzzi","inputType","boolean","required",false),
+                                Map.of("key","hasKitchen","label","Co bep rieng","inputType","boolean","required",false),
+                                Map.of("key","maxGuest","label","So khach toi da","inputType","number","required",true)
+                        ));
+                ensureGlobalTemplate(repo, "Homestay / Nha nghi", "HOTEL_MODULE", "HOSPITALITY",
+                        "HomeOutlined", "#ffc53d", "DAILY", "Homestay phong rieng, khong gian am cung",
+                        List.of(
+                                Map.of("key","roomStyle","label","Phong cach phong","inputType","select","required",false,
+                                        "options",List.of("Co dien","Hien dai","Vintage","Bohemian","Minimalist")),
+                                Map.of("key","maxGuest","label","So khach toi da","inputType","number","required",true),
+                                Map.of("key","hasBreakfast","label","Co bua sang","inputType","boolean","required",false),
+                                Map.of("key","hasPetFriendly","label","Cho mang thu cung","inputType","boolean","required",false)
+                        ));
+
+                // ===== Y TE =====
+                ensureGlobalTemplate(repo, "Phong kham chuyen khoa", "CLINIC_MODULE", "HEALTHCARE",
+                        "MedicineBoxOutlined", "#13c2c2", "HOURLY", "Phong kham theo lich bac si chuyen khoa",
+                        List.of(
+                                Map.of("key","specialty","label","Chuyen khoa","inputType","select","required",true,
+                                        "options",List.of("Noi","Ngoai","Nhi","Da lieu","Tai mui hong","Rang ham mat","San phu khoa","Mat","Tim mach")),
+                                Map.of("key","doctorName","label","Bac si phu trach","inputType","text","required",true),
+                                Map.of("key","durationMinutes","label","Thoi luong kham (phut)","inputType","number","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Phong vat ly tri lieu", "CLINIC_MODULE", "HEALTHCARE",
+                        "MedicineBoxOutlined", "#08979c", "HOURLY", "Phong vat ly tri lieu, phuc hoi chuc nang",
+                        List.of(
+                                Map.of("key","therapyType","label","Loai tri lieu","inputType","select","required",true,
+                                        "options",List.of("Vat ly tri lieu","Phuc hoi chuc nang","Tri lieu ngon ngu","Cham cuu")),
+                                Map.of("key","therapistName","label","Ky thuat vien","inputType","text","required",true),
+                                Map.of("key","durationMinutes","label","Thoi luong (phut)","inputType","number","required",true)
+                        ));
+                ensureGlobalTemplate(repo, "Phong xet nghiem / Chup chieu", "CLINIC_MODULE", "HEALTHCARE",
+                        "MedicineBoxOutlined", "#36cfc9", "HOURLY", "Phong xet nghiem mau, nuoc tieu, sieu am, X-quang",
+                        List.of(
+                                Map.of("key","serviceType","label","Loai dich vu","inputType","select","required",true,
+                                        "options",List.of("Xet nghiem mau","Nuoc tieu","Sieu am","X-quang","CT Scan","MRI")),
+                                Map.of("key","technicianName","label","Ky thuat vien","inputType","text","required",false),
+                                Map.of("key","resultTimeHours","label","Tra ket qua sau (gio)","inputType","number","required",false)
+                        ));
+
+                // ===== DICH VU CA NHAN =====
+                ensureGlobalTemplate(repo, "Phong spa / Massage", "SPA_MODULE", "PERSONAL_SERVICE",
+                        "SkinOutlined", "#eb2f96", "HOURLY", "Phong spa, massage thu gian, cham soc da",
+                        List.of(
+                                Map.of("key","serviceType","label","Loai dich vu","inputType","select","required",true,
+                                        "options",List.of("Massage toan than","Massage mat","Cham soc da","Xong hoi","Dep mat na","Tay te bao chet")),
+                                Map.of("key","therapist","label","Ky thuat vien","inputType","text","required",false),
+                                Map.of("key","durationMinutes","label","Thoi luong (phut)","inputType","number","required",true)
+                        ));
+                ensureGlobalTemplate(repo, "Ghe cat toc / Salon", "SPA_MODULE", "PERSONAL_SERVICE",
+                        "SkinOutlined", "#c41d7f", "HOURLY", "Ghe cat toc nam nu, dich vu toc chuyen nghiep",
+                        List.of(
+                                Map.of("key","serviceType","label","Dich vu","inputType","select","required",true,
+                                        "options",List.of("Cat toc","Uon","Nhuom","Phuc hoi toc","Goi dau","Duong toc")),
+                                Map.of("key","stylistName","label","Tho cat","inputType","text","required",false),
+                                Map.of("key","gender","label","Danh cho","inputType","select","required",false,
+                                        "options",List.of("Nam","Nu","Tre em","Tat ca"))
+                        ));
+                ensureGlobalTemplate(repo, "Giuong nail / Lam dep", "SPA_MODULE", "PERSONAL_SERVICE",
+                        "SkinOutlined", "#9e1068", "HOURLY", "Nail, mi, long may, cham soc tay chan",
+                        List.of(
+                                Map.of("key","serviceType","label","Dich vu","inputType","select","required",true,
+                                        "options",List.of("Nail tay","Nail chan","Lam mi","Tao long may","Dap gel","Ve nail")),
+                                Map.of("key","artistName","label","Tho nail/mi","inputType","text","required",false),
+                                Map.of("key","durationMinutes","label","Thoi luong uoc tinh (phut)","inputType","number","required",false)
+                        ));
+
+                // ===== GIAO DUC =====
+                ensureGlobalTemplate(repo, "Phong hoc / Lop dao tao", "EDU_MODULE", "EDUCATION",
+                        "ReadOutlined", "#faad14", "HOURLY", "Phong hoc nhom hoac 1-1, co bang, may tinh",
+                        List.of(
+                                Map.of("key","capacity","label","Suc chua (hoc vien)","inputType","number","required",true),
+                                Map.of("key","subject","label","Mon hoc / Khoa hoc","inputType","text","required",false),
+                                Map.of("key","level","label","Cap do","inputType","select","required",false,
+                                        "options",List.of("Co ban","Trung cap","Nang cao","Luyen thi")),
+                                Map.of("key","hasProjector","label","Co may chieu","inputType","boolean","required",false),
+                                Map.of("key","hasRecording","label","Co quay/ghi am","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Phong hoc nhac / Studio am nhac", "EDU_MODULE", "EDUCATION",
+                        "ReadOutlined", "#d48806", "HOURLY", "Phong luyen nhac ca nhan hoac nhom nho",
+                        List.of(
+                                Map.of("key","instrument","label","Nhac cu","inputType","select","required",false,
+                                        "options",List.of("Piano","Guitar","Violin","Trong","Kho co tong hop","Thanh nhac")),
+                                Map.of("key","isSoundproof","label","Co cach am","inputType","boolean","required",false),
+                                Map.of("key","hasRecordingEquip","label","Co thiet bi thu am","inputType","boolean","required",false),
+                                Map.of("key","teacherName","label","Giao vien","inputType","text","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Phong may tinh / Lab", "EDU_MODULE", "EDUCATION",
+                        "ReadOutlined", "#a87b00", "HOURLY", "Phong may tinh thuc hanh, lap trinh, do hoa",
+                        List.of(
+                                Map.of("key","capacity","label","So may (ban)","inputType","number","required",true),
+                                Map.of("key","softwareList","label","Phan mem cai san","inputType","text","required",false),
+                                Map.of("key","hasInternet","label","Co Internet","inputType","boolean","required",false),
+                                Map.of("key","osType","label","He dieu hanh","inputType","select","required",false,
+                                        "options",List.of("Windows","macOS","Linux","Dual-boot"))
+                        ));
+
+                // ===== DOANH NGHIEP =====
+                ensureGlobalTemplate(repo, "Phong hop / Meeting room", "ENTERPRISE_MODULE", "CORPORATE",
+                        "TeamOutlined", "#597ef7", "HOURLY", "Phong hop van phong, co may chieu, bang trang",
+                        List.of(
+                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
+                                Map.of("key","equipment","label","Thiet bi","inputType","multi_select","required",false,
+                                        "options",List.of("TV","Projector","Mic","Conference Cam","Whiteboard","Flip Chart")),
+                                Map.of("key","hasVideoConference","label","Ho tro video call","inputType","boolean","required",false),
+                                Map.of("key","approvalRequired","label","Can phe duyet","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Ban lam viec / Hot desk", "ENTERPRISE_MODULE", "CORPORATE",
+                        "TeamOutlined", "#2f54eb", "HOURLY", "Ban lam viec co dinh hoac hot desk coworking",
+                        List.of(
+                                Map.of("key","deskType","label","Loai ban","inputType","select","required",true,
+                                        "options",List.of("Hot desk","Dedicated desk","Private office","Booth rieng")),
+                                Map.of("key","hasMonitor","label","Co man hinh rieng","inputType","boolean","required",false),
+                                Map.of("key","hasLocker","label","Co tu khoa","inputType","boolean","required",false),
+                                Map.of("key","floor","label","Lầu / Khu vuc","inputType","text","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Phong brainstorm / Sang tao", "ENTERPRISE_MODULE", "CORPORATE",
+                        "TeamOutlined", "#1d39c4", "HOURLY", "Phong nho thoai mai, bang trang nhieu, ghe sofa",
+                        List.of(
+                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
+                                Map.of("key","hasWhiteboard","label","So bang trang","inputType","number","required",false),
+                                Map.of("key","atmosphere","label","Khong gian","inputType","select","required",false,
+                                        "options",List.of("Nang dong","Yen tinh","Mo","Co cam hung"))
+                        ));
+
+                // ===== SU KIEN =====
+                ensureGlobalTemplate(repo, "Hoi truong / San khau su kien", "EVENT_MODULE", "EVENTS",
+                        "StarOutlined", "#d4380d", "DAILY", "Hoi truong lon, am thanh anh sang chuyen nghiep",
+                        List.of(
+                                Map.of("key","eventType","label","Loai su kien","inputType","select","required",true,
+                                        "options",List.of("Hoi nghi","Liveshow","Le cuoi","Workshop","Nhac song","Hoi thao","Trien lam")),
+                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
+                                Map.of("key","hasSoundSystem","label","He thong am thanh","inputType","boolean","required",false),
+                                Map.of("key","hasLighting","label","Den san khau","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Phong tiec / Banquet Hall", "EVENT_MODULE", "EVENTS",
+                        "StarOutlined", "#a8071a", "DAILY", "Phong tiec cuoi, sinh nhat, tiec cong ty",
+                        List.of(
+                                Map.of("key","partyType","label","Loai tiec","inputType","select","required",true,
+                                        "options",List.of("Tiec cuoi","Sinh nhat","Tiec cong ty","Tiec thoi noi","Ky niem")),
+                                Map.of("key","capacity","label","Suc chua (khach)","inputType","number","required",true),
+                                Map.of("key","hasDecoration","label","Bao gom trang tri","inputType","boolean","required",false),
+                                Map.of("key","hasCatering","label","Co dich vu an uong","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Phong trien lam / Exhibition", "EVENT_MODULE", "EVENTS",
+                        "StarOutlined", "#cf1322", "DAILY", "Phong trung bay san pham, trien lam nghe thuat",
+                        List.of(
+                                Map.of("key","areaSqm","label","Dien tich (m2)","inputType","number","required",true),
+                                Map.of("key","hasVitrine","label","Co tu trung bay","inputType","boolean","required",false),
+                                Map.of("key","hasProjection","label","Co man chieu","inputType","boolean","required",false),
+                                Map.of("key","exhibitType","label","Loai trung bay","inputType","select","required",false,
+                                        "options",List.of("San pham thuong mai","Nghe thuat","Bao tang","Cong nghe"))
+                        ));
+
+                // ===== DU LICH & VAN CHUYEN =====
+                ensureGlobalTemplate(repo, "Xe du lich / Dua don", "TRANSPORT_MODULE", "TRAVEL_TRANSPORT",
+                        "CarOutlined", "#fa8c16", "DAILY", "Xe cho khach, dua don san bay, theo ngay",
+                        List.of(
+                                Map.of("key","vehicleType","label","Loai xe","inputType","select","required",true,
+                                        "options",List.of("4 cho","7 cho","16 cho","29 cho","45 cho")),
+                                Map.of("key","route","label","Tuyen duong / Diem den","inputType","text","required",true),
+                                Map.of("key","driverName","label","Tai xe","inputType","text","required",false),
+                                Map.of("key","hasAC","label","Co dieu hoa","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Xe may / Xe dap cho thue", "TRANSPORT_MODULE", "TRAVEL_TRANSPORT",
+                        "CarOutlined", "#d46b08", "DAILY", "Cho thue xe may, xe dap du lich theo ngay",
+                        List.of(
+                                Map.of("key","vehicleType","label","Loai xe","inputType","select","required",true,
+                                        "options",List.of("Xe may so","Xe may tay ga","Xe dap the thao","Xe dap dien")),
+                                Map.of("key","brand","label","Hang xe","inputType","text","required",false),
+                                Map.of("key","requiresDeposit","label","Yeu cau dat coc","inputType","boolean","required",false),
+                                Map.of("key","requiresLicense","label","Can bang lai xe","inputType","boolean","required",false)
+                        ));
+
+                // ===== GIAI TRI =====
+                ensureGlobalTemplate(repo, "Phong karaoke", null, "ENTERTAINMENT",
+                        "CustomerServiceOutlined", "#1677ff", "HOURLY", "Phong karaoke gia dinh, phong VIP, phong cho nhom",
+                        List.of(
+                                Map.of("key","roomType","label","Loai phong","inputType","select","required",true,
+                                        "options",List.of("Phong nho (2-4 nguoi)","Phong vua (5-8 nguoi)","Phong lon (9-15 nguoi)","Phong VIP")),
+                                Map.of("key","systemBrand","label","He thong karaoke","inputType","text","required",false),
+                                Map.of("key","hasFoodService","label","Co dich vu do an","inputType","boolean","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Phong game / Internet", null, "ENTERTAINMENT",
+                        "CustomerServiceOutlined", "#0958d9", "HOURLY", "May choi game, may tinh co hinh suat cao",
+                        List.of(
+                                Map.of("key","pcType","label","Cau hinh may","inputType","select","required",true,
+                                        "options",List.of("May thuong","May gaming cao cap","PlayStation","Xbox","VR Room")),
+                                Map.of("key","hasHeadset","label","Co tai nghe","inputType","boolean","required",false),
+                                Map.of("key","internetSpeed","label","Toc do mang (Mbps)","inputType","number","required",false)
+                        ));
+                ensureGlobalTemplate(repo, "Ban billiard / Bi-a", null, "ENTERTAINMENT",
+                        "CustomerServiceOutlined", "#003eb3", "HOURLY", "Ban bi-a tiêu chuan 9-foot hoac pool",
+                        List.of(
+                                Map.of("key","tableType","label","Loai ban","inputType","select","required",true,
+                                        "options",List.of("Pool (9 foot)","Snooker (12 foot)","Carom","Mini pool")),
+                                Map.of("key","condition","label","Tinh trang ban","inputType","select","required",false,
+                                        "options",List.of("Moi","Tot","Trung binh")),
+                                Map.of("key","includeCue","label","Co gay bi kem","inputType","boolean","required",false)
+                        ));
+
+                // ===== AN UONG =====
+                ensureGlobalTemplate(repo, "Ban an / Phong an nha hang", null, "FOOD_BEVERAGE",
+                        "CoffeeOutlined", "#c41d7f", "HOURLY", "Ban an nha hang, tinh phi giu cho theo gio",
+                        List.of(
+                                Map.of("key","tableType","label","Loai ban","inputType","select","required",true,
+                                        "options",List.of("Ban doi","Ban nhom 4","Ban nhom 6","Ban tron","Ban ngoai troi")),
+                                Map.of("key","area","label","Khu vuc","inputType","select","required",false,
+                                        "options",List.of("Trong nha","Ngoai troi","Co dieu hoa","Tang 2","Phong VIP")),
+                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true)
+                        ));
+                ensureGlobalTemplate(repo, "Phong VIP nha hang / Tiec rieng", null, "FOOD_BEVERAGE",
+                        "CoffeeOutlined", "#9e165f", "HOURLY", "Phong an rieng biet, tiec gia dinh, hop mat",
+                        List.of(
+                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
+                                Map.of("key","hasAV","label","Co man chieu / TV","inputType","boolean","required",false),
+                                Map.of("key","hasKaraoke","label","Co karaoke","inputType","boolean","required",false),
+                                Map.of("key","minimumOrder","label","Order toi thieu (VND)","inputType","number","required",false)
+                        ));
+
+                System.out.println("Hoan tat seed - Hien co " + repo.findByIsGlobalTrue().size() + " global templates.");
+        }
+
+        private void ensureGlobalTemplate(
+                        com.booking.repository.ResourceTypeTemplateRepository repo,
+                        String name, String moduleCode, String domainGroup,
+                        String icon, String color, String pricingStrategy,
+                        String description, List<Map<String, Object>> schema) {
+                if (!repo.existsByNameAndIsGlobalTrue(name)) {
+                        com.booking.entity.ResourceTypeTemplate t = new com.booking.entity.ResourceTypeTemplate(name, moduleCode, domainGroup);
+                        t.setIcon(icon);
+                        t.setColor(color);
+                        t.setDefaultPricingStrategy(pricingStrategy);
+                        t.setDescription(description);
+                        t.setAttributeSchema(schema);
+                        repo.save(t);
+                        System.out.println("  + Template: " + name);
+                }
         }
 }
