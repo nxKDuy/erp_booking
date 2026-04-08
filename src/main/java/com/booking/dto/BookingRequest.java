@@ -1,5 +1,6 @@
 package com.booking.dto;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,8 @@ public class BookingRequest {
     private List<String> decorators; // ["VAT", "ServiceFee", "PeakHour"]
     private String comboId;
     private Map<String, Object> moduleContext;
+    /** Số tiền cọc thỏa thuận khi đặt lịch (tùy chọn) */
+    private BigDecimal depositAmount;
 
     // Getters and Setters
     public String getResourceId() {
@@ -111,5 +114,13 @@ public class BookingRequest {
 
     public void setModuleContext(Map<String, Object> moduleContext) {
         this.moduleContext = moduleContext;
+    }
+
+    public BigDecimal getDepositAmount() {
+        return depositAmount;
+    }
+
+    public void setDepositAmount(BigDecimal depositAmount) {
+        this.depositAmount = depositAmount;
     }
 }

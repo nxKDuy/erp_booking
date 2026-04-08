@@ -84,11 +84,20 @@ public class Material {
     private String deductionMode = "AUTO_DEDUCT";
 
     /**
-     * Loại tài nguyên mà vật tư này thuộc về
-     * VD: Vật tư "Nước suối" thuộc ResourceType "Phòng khách sạn"
+     * Danh mục vật tư (MaterialCategory) – tùy chọn, dùng để phân nhóm khi chọn vật tư ngoài
      */
     @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "resource_type_id", nullable = false)
+    @JoinColumn(name = "material_category_id")
+    @JsonIgnoreProperties({"owner", "createdAt", "updatedAt"})
+    private MaterialCategory materialCategory;
+
+    /**
+     * Loại tài nguyên mà vật tư này thuộc về (tùy chọn).
+     * - Nếu được gán: vật tư tự động áp dụng cho booking của loại tài nguyên đó.
+     * - Nếu null: vật tư "độc lập" — có thể bán ngoài hoặc thêm thủ công vào hóa đơn.
+     */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "resource_type_id", nullable = true)
     @JsonIgnoreProperties({ "attributeSchema", "owner", "createdAt", "updatedAt" })
     private ResourceType resourceType;
 
@@ -154,6 +163,19 @@ public class Material {
     public String getResourceTypeName() {
         return resourceType != null ? resourceType.getName() : null;
     }
+
+    @JsonProperty("materialCategoryId")
+    public String getMaterialCategoryId() {
+        return materialCategory != null ? materialCategory.getId().toString() : null;
+    }
+
+    @JsonProperty("materialCategoryName")
+    public String getMaterialCategoryName() {
+        return materialCategory != null ? materialCategory.getName() : null;
+    }
+
+    public MaterialCategory getMaterialCategory() { return materialCategory; }
+    public void setMaterialCategory(MaterialCategory materialCategory) { this.materialCategory = materialCategory; }
 
     // ===================================================================
     // Getters and Setters

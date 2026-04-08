@@ -191,7 +191,6 @@ class DesignPatternCoverageTest {
     void facadePattern_bookingFacadeOrchestratesDecoratorResolutionAndDelegation() {
         BookingService bookingService = mock(BookingService.class);
         VATDecorator vatDecorator = new VATDecorator();
-        ServiceFeeDecorator serviceFeeDecorator = new ServiceFeeDecorator();
         DecoratorResolverChain resolverChain = mock(DecoratorResolverChain.class);
 
         BookingRequest request = new BookingRequest();
@@ -204,13 +203,35 @@ class DesignPatternCoverageTest {
         expectedBooking.setId(UUID.randomUUID());
         when(bookingService.createBooking(eq(request), eq(resolved))).thenReturn(expectedBooking);
 
-        BookingFacadeService facade = new BookingFacadeService(bookingService, vatDecorator, serviceFeeDecorator,
-                resolverChain);
+        // Constructor hiện tại chỉ nhận 2 tham số sau khi bỏ auto-apply mặc định
+        BookingFacadeService facade = new BookingFacadeService(bookingService, resolverChain);
         Booking result = facade.createBooking(request);
 
         assertSame(expectedBooking, result);
         verify(resolverChain, times(1)).resolveAll(eq(List.of("VAT")));
         verify(bookingService, times(1)).createBooking(eq(request), eq(resolved));
+    }
+
+    @Test
+    void facadePattern_bookingFacadeRespectsEmptyDecoratorList() {
+        // Khi user không chọn phụ phí (list rỗng), Facade KHÔNG được tự động thêm fee
+        BookingService bookingService = mock(BookingService.class);
+        DecoratorResolverChain resolverChain = mock(DecoratorResolverChain.class);
+
+        BookingRequest request = new BookingRequest();
+        request.setDecorators(List.of());   // user chọn không phụ phí
+
+        Booking expectedBooking = new Booking();
+        expectedBooking.setId(UUID.randomUUID());
+        when(bookingService.createBooking(eq(request), eq(List.of()))).thenReturn(expectedBooking);
+
+        BookingFacadeService facade = new BookingFacadeService(bookingService, resolverChain);
+        Booking result = facade.createBooking(request);
+
+        assertSame(expectedBooking, result);
+        // resolverChain.resolveAll KHÔNG được gọi khi list rỗng
+        verify(resolverChain, never()).resolveAll(any());
+        verify(bookingService, times(1)).createBooking(eq(request), eq(List.of()));
     }
 
     @Test

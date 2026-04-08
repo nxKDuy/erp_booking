@@ -65,6 +65,7 @@ public class BookingService {
     private final BookingModulePolicyService bookingModulePolicyService;
     private final MaterialService materialService;
     private final SystemLogRepository systemLogRepository;
+    private final InvoiceService invoiceService;
 
     @Autowired
     public BookingService(
@@ -79,7 +80,8 @@ public class BookingService {
             ResourceTypeRepository resourceTypeRepository,
             BookingModulePolicyService bookingModulePolicyService,
             MaterialService materialService,
-            SystemLogRepository systemLogRepository) {
+            SystemLogRepository systemLogRepository,
+            InvoiceService invoiceService) {
         this.bookingRepository = bookingRepository;
         this.resourceService = resourceService;
         this.pricingService = pricingService;
@@ -92,6 +94,7 @@ public class BookingService {
         this.bookingModulePolicyService = bookingModulePolicyService;
         this.materialService = materialService;
         this.systemLogRepository = systemLogRepository;
+        this.invoiceService = invoiceService;
     }
 
     /**
@@ -152,12 +155,30 @@ public class BookingService {
             logger.info("Áp combo {} => {} VNĐ", comboId, priceAfterCombo);
         }
 
-        // Bước 4: Áp dụng Decorators (VAT, Service Fee...)
-        BigDecimal finalPrice = priceAfterCombo;
+        // Bước 3.2: Tính chi phí vật tư và cộng vào bill
+        BigDecimal materialFee = materialService.calculateMaterialFee(resource, request.getModuleContext());
+        BigDecimal priceWithMaterial = priceAfterCombo.add(materialFee);
+        if (materialFee.compareTo(BigDecimal.ZERO) > 0) {
+            logger.info("Chi phí vật tư: {} VNĐ => Tổng sau vật tư: {} VNĐ", materialFee, priceWithMaterial);
+        }
+
+        // Bước 4: Áp dụng Decorators (VAT, Service Fee...) trên giá đã gồm vật tư
+        BigDecimal finalPrice = priceWithMaterial;
         List<String> appliedDecorators = new java.util.ArrayList<>();
         if (priceAfterCombo.compareTo(basePrice) < 0) {
             BigDecimal comboDiscount = basePrice.subtract(priceAfterCombo);
             appliedDecorators.add("ComboDiscount: -" + comboDiscount.setScale(0, java.math.RoundingMode.HALF_UP) + "đ");
+        }
+        if (materialFee.compareTo(BigDecimal.ZERO) > 0) {
+            // Ghi vật tư vào decorator list để hiển thị trên bill
+            List<Map<String, Object>> materialLines = materialService.getMaterialBillLines(resource, request.getModuleContext());
+            for (Map<String, Object> line : materialLines) {
+                appliedDecorators.add(String.format("Vật tư - %s (%s×%s): +%sđ",
+                        line.get("name"),
+                        line.get("quantity"),
+                        line.get("unit"),
+                        line.get("subtotal")));
+            }
         }
         if (priceDecorators != null && !priceDecorators.isEmpty()) {
             for (PriceDecorator decorator : priceDecorators) {
@@ -175,14 +196,28 @@ public class BookingService {
         // Bước 5: Tạo Booking entity sử dụng Factory Method Pattern
         BookingFactory factory = bookingFactoryProvider.getFactory(strategy);
         Booking booking = factory.createBooking(request, resource, finalPrice, appliedDecorators);
+        booking.setBaseBookingFee(basePrice);
+        booking.setMaterialFee(materialFee);
         booking.setModuleContext(request.getModuleContext() == null ? new HashMap<>() : request.getModuleContext());
         booking.setOwner(ownerScopeService.getScopedOwner());
+        // Ghi nhận cọc thỏa thuận (nếu có)
+        if (request.getDepositAmount() != null && request.getDepositAmount().compareTo(java.math.BigDecimal.ZERO) > 0) {
+            booking.setDepositAmount(request.getDepositAmount());
+            booking.setPaymentMode("DEPOSIT");
+        }
         logger.info("✅ Factory '{}' đã tạo booking object", factory.getType());
 
         // Bước 6: Lưu vào database
         Booking savedBooking = bookingRepository.save(booking);
         logger.info("✅ Đã tạo booking #{}", savedBooking.getId());
         saveBookingActionLog(savedBooking, "BookingCreated", "Tao moi booking", "SUCCESS");
+
+        // Bước 6.1: Tạo DRAFT Invoice tự động (Observer Pattern - Invoice lifecycle)
+        try {
+            invoiceService.createOrUpdateDraftInvoice(savedBooking);
+        } catch (Exception e) {
+            logger.warn("Không thể tạo draft invoice cho booking {}: {}", savedBooking.getId(), e.getMessage());
+        }
 
         // Bước 7: Thông báo cho observers (Observer Pattern)
         notifyObservers(savedBooking);
@@ -262,17 +297,37 @@ public class BookingService {
      * @return Booking đã hủy
      */
     public Booking cancelBooking(UUID id, String reason) {
+        return cancelBookingWithDeposit(id, reason, null);
+    }
+
+    /**
+     * Hủy booking, tuỳ chọn giữ lại một phần cọc.
+     * @param id            ID booking
+     * @param reason        Lý do hủy
+     * @param retainDeposit Số tiền cọc giữ lại (null = hoàn toàn bộ)
+     */
+    public Booking cancelBookingWithDeposit(UUID id, String reason, java.math.BigDecimal retainDeposit) {
         Booking booking = getBookingById(id);
 
         if ("CANCELLED".equals(booking.getStatus())) {
             throw new RuntimeException("Booking đã bị hủy trước đó");
         }
+        if ("COMPLETED".equals(booking.getStatus())) {
+            throw new RuntimeException("Không thể hủy booking đã hoàn thành");
+        }
 
         booking.setStatus("CANCELLED");
         Booking savedBooking = bookingRepository.save(booking);
 
-        logger.info("🚫 Đã hủy booking #{} | Lý do: {}", id, reason != null ? reason : "Không có");
+        logger.info("Đã hủy booking #{} | Lý do: {} | Giữ cọc: {}", id, reason != null ? reason : "Không có", retainDeposit);
         saveBookingActionLog(savedBooking, "BookingCancelled", reason == null ? "Huy booking" : reason, "SUCCESS");
+
+        // Hủy hóa đơn, ghi nhận tiền cọc
+        try {
+            invoiceService.cancelInvoice(savedBooking, retainDeposit, reason);
+        } catch (Exception e) {
+            logger.warn("Không thể hủy invoice cho booking {}: {}", savedBooking.getId(), e.getMessage());
+        }
 
         // Thông báo observers để phục hồi inventory
         notifyObserversCancelled(savedBooking, reason);
@@ -307,6 +362,12 @@ public class BookingService {
         booking.setStatus("CONFIRMED");
         Booking savedBooking = bookingRepository.save(booking);
         saveBookingActionLog(savedBooking, "BookingConfirmed", "Xac nhan booking", "SUCCESS");
+        // Cập nhật DRAFT invoice khi booking được xác nhận
+        try {
+            invoiceService.createOrUpdateDraftInvoice(savedBooking);
+        } catch (Exception e) {
+            logger.warn("Không thể cập nhật invoice cho booking {}: {}", savedBooking.getId(), e.getMessage());
+        }
         return savedBooking;
     }
 
@@ -334,8 +395,14 @@ public class BookingService {
         logger.info("✅ Đã hoàn thành booking #{}", savedBooking.getId());
         saveBookingActionLog(savedBooking, "BookingCompleted", "Hoan thanh booking", "SUCCESS");
 
-        // Thông báo observers (Observer Pattern) → MaterialDeductionObserver sẽ trừ vật
-        // tư
+        // Xuất hóa đơn chính thức (ISSUED) khi booking hoàn thành
+        try {
+            invoiceService.issueInvoice(savedBooking);
+        } catch (Exception e) {
+            logger.warn("Không thể xuất invoice cho booking {}: {}", savedBooking.getId(), e.getMessage());
+        }
+
+        // Thông báo observers (Observer Pattern) → MaterialDeductionObserver sẽ trừ vật tư
         notifyObserversCompleted(savedBooking);
 
         return savedBooking;

@@ -232,9 +232,9 @@ const SystemLogs = () => {
                                 style={{ width: 180 }}
                             >
                                 <Option value="all">Tất cả</Option>
-                                <Option value="EMAIL">📧 Email</Option>
-                                <Option value="INVENTORY">📦 Kho</Option>
-                                <Option value="ANALYTICS">📊 Thống kê</Option>
+                                <Option value="EMAIL">Email</Option>
+                                <Option value="INVENTORY">Kho</Option>
+                                <Option value="ANALYTICS">Thống kê</Option>
                             </Select>
                             <Select
                                 value={filterActorRole}

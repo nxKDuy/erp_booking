@@ -60,27 +60,26 @@ public class DailyStrategy implements PricingStrategy {
             throw new IllegalArgumentException("Giá cơ bản phải lớn hơn 0");
         }
 
-        // Bước 2: Tính khoảng thời gian (duration) bằng giờ
+        // Bước 2: Tính khoảng thời gian bằng phút (chính xác hơn toHours)
         Duration duration = Duration.between(startTime, endTime);
-        long totalHours = duration.toHours();
+        long totalMinutes = duration.toMinutes();
 
-        // Bước 3: Chuyển đổi sang ngày và làm tròn LÊN
-        // VD: 30 giờ = 1.25 ngày -> làm tròn lên = 2 ngày
-        BigDecimal days = BigDecimal.valueOf(totalHours)
-                .divide(BigDecimal.valueOf(HOURS_PER_DAY), 2, RoundingMode.CEILING);
+        // Bước 3: Chuyển sang ngày chính xác rồi làm tròn lên nguyên ngày
+        // VD: 25h 30min = 1.0625 ngày -> ceiling -> 2 ngày
+        BigDecimal days = BigDecimal.valueOf(totalMinutes)
+                .divide(BigDecimal.valueOf(HOURS_PER_DAY * 60L), 4, RoundingMode.HALF_UP);
 
-        // Làm tròn lên đến số ngày nguyên
         days = days.setScale(0, RoundingMode.CEILING);
 
-        // Đảm bảo tối thiểu là 1 ngày (nếu đặt dưới 24 giờ vẫn tính 1 ngày)
+        // Tối thiểu 1 ngày
         if (days.compareTo(BigDecimal.ONE) < 0) {
             days = BigDecimal.ONE;
         }
 
-        // Bước 4: Tính tổng giá = Giá cơ bản × Số ngày
+        // Bước 4: Tính tổng giá = Giá cơ bản × Số ngày (làm tròn đến đơn vị đồng)
         BigDecimal totalPrice = resource.getBasePrice()
                 .multiply(days)
-                .setScale(2, RoundingMode.HALF_UP); // Làm tròn đến 2 chữ số thập phân
+                .setScale(0, RoundingMode.HALF_UP);
 
         return totalPrice;
     }

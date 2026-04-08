@@ -5,8 +5,6 @@ import com.booking.dto.BookingRequest;
 import com.booking.entity.Booking;
 import com.booking.service.availability.AvailabilityCheckResult;
 import com.booking.service.pricing.decorator.PriceDecorator;
-import com.booking.service.pricing.decorator.ServiceFeeDecorator;
-import com.booking.service.pricing.decorator.VATDecorator;
 import com.booking.service.pricing.decorator.resolver.DecoratorResolverChain;
 import org.springframework.stereotype.Service;
 
@@ -21,17 +19,11 @@ import java.util.List;
 public class BookingFacadeService {
 
     private final BookingService bookingService;
-    private final VATDecorator vatDecorator;
-    private final ServiceFeeDecorator serviceFeeDecorator;
     private final DecoratorResolverChain decoratorResolverChain;
 
     public BookingFacadeService(BookingService bookingService,
-                                VATDecorator vatDecorator,
-                                ServiceFeeDecorator serviceFeeDecorator,
                                 DecoratorResolverChain decoratorResolverChain) {
         this.bookingService = bookingService;
-        this.vatDecorator = vatDecorator;
-        this.serviceFeeDecorator = serviceFeeDecorator;
         this.decoratorResolverChain = decoratorResolverChain;
     }
 
@@ -45,10 +37,15 @@ public class BookingFacadeService {
     }
 
     private List<PriceDecorator> resolveDecorators(List<String> requestDecorators) {
-        if (requestDecorators != null && !requestDecorators.isEmpty()) {
-            return decoratorResolverChain.resolveAll(requestDecorators);
+        // Nếu null -> không có field decorators trong request (API cũ) -> không áp phí mặc định
+        if (requestDecorators == null) {
+            return List.of();
         }
-
-        return List.of(serviceFeeDecorator, vatDecorator);
+        // Nếu rỗng -> frontend gửi [] tức là không chọn phụ phí nào -> tôn trọng quyết định user
+        if (requestDecorators.isEmpty()) {
+            return List.of();
+        }
+        // Có decorators cụ thể -> resolve theo danh sách
+        return decoratorResolverChain.resolveAll(requestDecorators);
     }
 }

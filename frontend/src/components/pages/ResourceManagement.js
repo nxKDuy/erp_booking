@@ -1778,7 +1778,7 @@ const ResourceManagement = () => {
                         </Col>
                         <Col span={8}>
                             <Form.Item name="icon" label="Icon">
-                                <Input placeholder="Ví dụ: ⚽, 🏢, 💆..." />
+                                <Input placeholder="Ví dụ: tennis, hotel, spa..." />
                             </Form.Item>
                         </Col>
                         <Col span={8}>

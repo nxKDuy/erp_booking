@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
     Table, Button, Modal, Form, Input, InputNumber, Select,
     Space, Tag, Card, Tabs, message, Popconfirm, Badge, Typography, Tooltip, Empty, Upload, Image
@@ -9,7 +9,7 @@ import {
     ExclamationCircleOutlined, InboxOutlined,
     ReloadOutlined, DownloadOutlined, PrinterOutlined, UploadOutlined, PictureOutlined
 } from '@ant-design/icons';
-import { materialAPI, resourceTypeAPI } from '../../services/api';
+import { materialAPI, resourceTypeAPI, materialCategoryAPI } from '../../services/api';
 
 const { Title, Text } = Typography;
 const { TabPane } = Tabs;
@@ -49,6 +49,7 @@ const MaterialManagement = () => {
     const [materials, setMaterials] = useState([]);
     const [resourceTypes, setResourceTypes] = useState([]);
     const [pendingLogs, setPendingLogs] = useState([]);
+    const [categories, setCategories] = useState([]);
     const [loading, setLoading] = useState(false);
     const [modalVisible, setModalVisible] = useState(false);
     const [editingMaterial, setEditingMaterial] = useState(null);
@@ -56,6 +57,12 @@ const MaterialManagement = () => {
     const [form] = Form.useForm();
     const [imageFileList, setImageFileList] = useState([]);
     const [uploadedImageUrl, setUploadedImageUrl] = useState('');
+    // Category management state
+    const [catModalVisible, setCatModalVisible] = useState(false);
+    const [editingCat, setEditingCat] = useState(null);
+    const [catForm] = Form.useForm();
+    // Theo dõi resourceTypeId để ẩn/hiện "Chế độ trừ kho"
+    const watchedResourceTypeId = Form.useWatch('resourceTypeId', form);
 
     useEffect(() => {
         loadData();
@@ -64,14 +71,16 @@ const MaterialManagement = () => {
     const loadData = async () => {
         setLoading(true);
         try {
-            const [materialsData, typesData, pendingData] = await Promise.all([
+            const [materialsData, typesData, pendingData, catData] = await Promise.all([
                 materialAPI.getAll(),
                 resourceTypeAPI.getAll(),
-                materialAPI.getPending()
+                materialAPI.getPending(),
+                materialCategoryAPI.getAll().catch(() => []),
             ]);
             setMaterials(sortByRecentFirst(Array.isArray(materialsData) ? materialsData : []));
             setResourceTypes(typesData || []);
             setPendingLogs(sortByRecentFirst(Array.isArray(pendingData) ? pendingData : []));
+            setCategories(Array.isArray(catData) ? catData : []);
         } catch (err) {
             message.error('Lỗi tải dữ liệu: ' + err.message);
         } finally {
@@ -108,7 +117,8 @@ const MaterialManagement = () => {
             stockQuantity: record.stockQuantity,
             unitPrice: record.unitPrice,
             deductionMode: record.deductionMode,
-            resourceTypeId: record.resourceTypeId,
+            resourceTypeId: record.resourceTypeId || undefined,
+            materialCategoryId: record.materialCategoryId || undefined,
             imageUrl: record.imageUrl || null,
         });
         setModalVisible(true);
@@ -127,9 +137,15 @@ const MaterialManagement = () => {
     const handleSubmit = async () => {
         try {
             const values = await form.validateFields();
+            // Nếu không gắn loại tài nguyên thì bỏ các trường liên quan
             const payload = {
                 ...values,
                 imageUrl: uploadedImageUrl || values.imageUrl || null,
+                // Gửi null thay vì undefined để backend phân biệt rõ "không chọn"
+                resourceTypeId: values.resourceTypeId || null,
+                materialCategoryId: values.materialCategoryId || null,
+                // Nếu không gắn loại tài nguyên, deductionMode mặc định AUTO_DEDUCT
+                deductionMode: values.resourceTypeId ? (values.deductionMode || 'AUTO_DEDUCT') : 'AUTO_DEDUCT',
             };
             let savedMaterial;
             if (editingMaterial) {
@@ -290,7 +306,19 @@ const MaterialManagement = () => {
             title: 'Tên vật tư',
             dataIndex: 'name',
             key: 'name',
-            render: (text) => <Text strong>{text}</Text>,
+            render: (text, record) => (
+                <span>
+                    <Text strong>{text}</Text>
+                    {record.materialCategoryName && (
+                        <Tag
+                            color={categories.find(c => c.id === record.materialCategoryId)?.color || 'default'}
+                            style={{ marginLeft: 6, fontSize: 11 }}
+                        >
+                            {record.materialCategoryName}
+                        </Tag>
+                    )}
+                </span>
+            ),
         },
         {
             title: 'Đơn vị',
@@ -340,7 +368,10 @@ const MaterialManagement = () => {
             title: 'Loại tài nguyên',
             dataIndex: 'resourceTypeName',
             key: 'resourceTypeName',
-            width: 150,
+            width: 160,
+            render: (v) => v
+                ? <Tag color="geekblue">{v}</Tag>
+                : <Tag color="default">Độc lập</Tag>,
         },
         {
             title: 'Trạng thái',
@@ -509,6 +540,72 @@ const MaterialManagement = () => {
                         />
                     </Card>
                 </TabPane>
+
+                {/* Tab 3: Loại vật tư */}
+                <TabPane tab={<span>Loại vật tư</span>} key="categories">
+                    <Card
+                        title={<Title level={5} style={{ margin: 0 }}>Danh mục vật tư</Title>}
+                        extra={
+                            <Button type="primary" icon={<PlusOutlined />}
+                                onClick={() => { setEditingCat(null); catForm.resetFields(); setCatModalVisible(true); }}>
+                                Thêm loại
+                            </Button>
+                        }
+                    >
+                        <Table
+                            dataSource={categories}
+                            rowKey="id"
+                            loading={loading}
+                            pagination={{ pageSize: 20 }}
+                            locale={{ emptyText: <Empty description="Chưa có loại vật tư nào" /> }}
+                            columns={[
+                                {
+                                    title: 'Tên', dataIndex: 'name',
+                                    render: (v, r) => (
+                                        <span>
+                                            <span style={{ marginRight: 6 }}>{r.icon}</span>
+                                            <Tag color={r.color}>{v}</Tag>
+                                        </span>
+                                    ),
+                                },
+                                { title: 'Mô tả', dataIndex: 'description', render: v => v || '-' },
+                                {
+                                    title: 'Thứ tự', dataIndex: 'sortOrder', width: 80, align: 'center',
+                                },
+                                {
+                                    title: 'Thao tác', key: 'actions', width: 120,
+                                    render: (_, r) => (
+                                        <Space>
+                                            <Button size="small" icon={<EditOutlined />}
+                                                onClick={() => {
+                                                    setEditingCat(r);
+                                                    catForm.setFieldsValue({
+                                                        name: r.name,
+                                                        description: r.description,
+                                                        color: r.color || '#1677ff',
+                                                        icon: r.icon || '',
+                                                        sortOrder: r.sortOrder || 0,
+                                                    });
+                                                    setCatModalVisible(true);
+                                                }}>Sửa</Button>
+                                            <Popconfirm
+                                                title="Xóa loại vật tư này?"
+                                                onConfirm={async () => {
+                                                    await materialCategoryAPI.delete(r.id);
+                                                    message.success('Đã xóa');
+                                                    loadData();
+                                                }}
+                                                okText="Xóa" cancelText="Hủy"
+                                            >
+                                                <Button size="small" danger icon={<DeleteOutlined />} />
+                                            </Popconfirm>
+                                        </Space>
+                                    ),
+                                },
+                            ]}
+                        />
+                    </Card>
+                </TabPane>
             </Tabs>
 
             {/* Modal Thêm/Sửa vật tư */}
@@ -589,30 +686,107 @@ const MaterialManagement = () => {
                         </Form.Item>
                     </Space>
 
-                    <Form.Item name="deductionMode" label="Chế độ trừ kho"
-                        rules={[{ required: true }]}>
-                        <Select>
-                            <Select.Option value="AUTO_DEDUCT">
-                                🔄 Tự động trừ khi hoàn thành
-                            </Select.Option>
-                            <Select.Option value="CONFIRM_REQUIRED">
-                                ✋ Cần xác nhận (admin quyết định)
-                            </Select.Option>
-                        </Select>
-                    </Form.Item>
-
-                    {!editingMaterial && (
-                        <Form.Item name="resourceTypeId" label="Loại tài nguyên"
-                            rules={[{ required: true, message: 'Chọn loại tài nguyên' }]}>
-                            <Select placeholder="Chọn loại tài nguyên">
-                                {resourceTypes.map(rt => (
-                                    <Select.Option key={rt.id} value={rt.id}>
-                                        {rt.name} ({rt.code})
-                                    </Select.Option>
-                                ))}
+                    {/* Chế độ trừ kho – chỉ hiện khi gắn với loại tài nguyên */}
+                    {watchedResourceTypeId && (
+                        <Form.Item
+                            name="deductionMode"
+                            label="Chế độ trừ kho"
+                            rules={[{ required: true, message: 'Chọn chế độ trừ kho' }]}
+                            extra="Áp dụng khi vật tư được tự động tính vào booking"
+                        >
+                            <Select>
+                                <Select.Option value="AUTO_DEDUCT">
+                                    Tự động trừ khi hoàn thành
+                                </Select.Option>
+                                <Select.Option value="CONFIRM_REQUIRED">
+                                    Cần xác nhận (admin quyết định)
+                                </Select.Option>
                             </Select>
                         </Form.Item>
                     )}
+
+                    {/* Danh mục vật tư */}
+                    <Form.Item
+                        name="materialCategoryId"
+                        label="Danh mục vật tư"
+                        extra="Phân loại để dễ tìm kiếm khi thêm vào hóa đơn"
+                    >
+                        <Select placeholder="Chọn danh mục... (tùy chọn)" allowClear>
+                            {categories.map(c => (
+                                <Select.Option key={c.id} value={c.id}>
+                                    <span style={{ color: c.color }}>{c.icon} {c.name}</span>
+                                </Select.Option>
+                            ))}
+                        </Select>
+                    </Form.Item>
+
+                    {/* Loại tài nguyên — tùy chọn */}
+                    <Form.Item
+                        name="resourceTypeId"
+                        label="Gắn với Loại tài nguyên"
+                        extra={
+                            <span style={{ color: '#888', fontSize: 12 }}>
+                                Nếu chọn: vật tư tự động áp dụng cho booking của loại tài nguyên này.
+                                Nếu để trống: vật tư độc lập, chỉ thêm thủ công vào hóa đơn.
+                            </span>
+                        }
+                    >
+                        <Select placeholder="Để trống nếu vật tư độc lập..." allowClear>
+                            {resourceTypes.map(rt => (
+                                <Select.Option key={rt.id} value={rt.id}>
+                                    {rt.name} ({rt.code})
+                                </Select.Option>
+                            ))}
+                        </Select>
+                    </Form.Item>
+                </Form>
+            </Modal>
+
+            {/* Modal thêm/sửa loại vật tư */}
+            <Modal
+                title={editingCat ? 'Sửa loại vật tư' : 'Thêm loại vật tư'}
+                open={catModalVisible}
+                onCancel={() => { setCatModalVisible(false); catForm.resetFields(); setEditingCat(null); }}
+                onOk={async () => {
+                    try {
+                        const v = await catForm.validateFields();
+                        if (editingCat) {
+                            await materialCategoryAPI.update(editingCat.id, v);
+                            message.success('Đã cập nhật');
+                        } else {
+                            await materialCategoryAPI.create(v);
+                            message.success('Đã tạo loại vật tư');
+                        }
+                        setCatModalVisible(false);
+                        catForm.resetFields();
+                        setEditingCat(null);
+                        loadData();
+                    } catch (e) {
+                        if (e?.message) message.error(e.message);
+                    }
+                }}
+                okText={editingCat ? 'Cập nhật' : 'Tạo'}
+                cancelText="Hủy"
+                width={400}
+            >
+                <Form form={catForm} layout="vertical" initialValues={{ color: '#1677ff', icon: '', sortOrder: 0 }}>
+                    <Form.Item name="name" label="Tên danh mục" rules={[{ required: true, message: 'Nhập tên' }]}>
+                        <Input placeholder="VD: Đồ uống, Dụng cụ thể thao..." />
+                    </Form.Item>
+                    <Form.Item name="description" label="Mô tả">
+                        <Input.TextArea rows={2} placeholder="Mô tả ngắn..." />
+                    </Form.Item>
+                    <Space>
+                        <Form.Item name="color" label="Màu hiển thị">
+                            <Input type="color" style={{ width: 60, height: 32, padding: 2 }} />
+                        </Form.Item>
+                        <Form.Item name="icon" label="Biểu tượng (emoji)">
+                            <Input placeholder="Emoji hoặc để trống" style={{ width: 120 }} maxLength={4} />
+                        </Form.Item>
+                        <Form.Item name="sortOrder" label="Thứ tự">
+                            <InputNumber min={0} style={{ width: 80 }} />
+                        </Form.Item>
+                    </Space>
                 </Form>
             </Modal>
         </div>

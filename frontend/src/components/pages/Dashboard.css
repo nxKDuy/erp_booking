@@ -256,6 +256,47 @@
     }
 }
 
+/* Dashboard tabs */
+.dashboard-tabs > .ant-tabs-nav {
+    background: #fff;
+    border-radius: 10px 10px 0 0;
+    padding: 0 16px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    margin-bottom: 0 !important;
+}
+
+.dashboard-tabs > .ant-tabs-nav .ant-tabs-tab {
+    font-size: 14px;
+    padding: 12px 16px;
+    gap: 6px;
+}
+
+.dashboard-tabs > .ant-tabs-nav .ant-tabs-tab .anticon {
+    margin-right: 6px;
+}
+
+.dashboard-tabs > .ant-tabs-content-holder {
+    background: transparent;
+}
+
+/* Highlight dòng COMPLETED trong bảng */
+.row-completed td {
+    background: #f6ffed !important;
+}
+
+.row-completed:hover td {
+    background: #d9f7be !important;
+}
+
+.row-cancelled td {
+    background: #fff2f0 !important;
+    opacity: 0.85;
+}
+
+.row-cancelled:hover td {
+    background: #ffccc7 !important;
+}
+
 /* Responsive */
 @media (max-width: 768px) {
     .dashboard-hero {

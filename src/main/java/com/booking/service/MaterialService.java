@@ -1,6 +1,7 @@
 package com.booking.service;
 
 import com.booking.entity.*;
+import com.booking.repository.MaterialCategoryRepository;
 import com.booking.repository.MaterialRepository;
 import com.booking.repository.MaterialUsageLogRepository;
 import com.booking.repository.ResourceRepository;
@@ -50,6 +51,7 @@ public class MaterialService {
     private final ResourceTypeRepository resourceTypeRepository;
     private final ResourceRepository resourceRepository;
     private final OwnerScopeService ownerScopeService;
+    private final MaterialCategoryRepository materialCategoryRepository;
 
     @Value("${app.upload.dir:uploads/resources}")
     private String uploadDir;
@@ -59,12 +61,14 @@ public class MaterialService {
             MaterialUsageLogRepository usageLogRepository,
             ResourceTypeRepository resourceTypeRepository,
             ResourceRepository resourceRepository,
-            OwnerScopeService ownerScopeService) {
+            OwnerScopeService ownerScopeService,
+            MaterialCategoryRepository materialCategoryRepository) {
         this.materialRepository = materialRepository;
         this.usageLogRepository = usageLogRepository;
         this.resourceTypeRepository = resourceTypeRepository;
         this.resourceRepository = resourceRepository;
         this.ownerScopeService = ownerScopeService;
+        this.materialCategoryRepository = materialCategoryRepository;
     }
 
     /**
@@ -96,6 +100,64 @@ public class MaterialService {
             result.add(item);
         }
         return result;
+    }
+
+    /**
+     * Tính tổng chi phí vật tư cho booking dựa trên unitPrice và số lượng thực tế.
+     * Tất cả vật tư có unitPrice > 0 đều được tính vào bill.
+     *
+     * @param resource      Tài nguyên booking
+     * @param moduleContext Context chứa materialAdjustments (số lượng điều chỉnh)
+     * @return Tổng chi phí vật tư (BigDecimal)
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal calculateMaterialFee(Resource resource, Map<String, Object> moduleContext) {
+        if (resource == null || resource.getType() == null || resource.getType().isBlank()) {
+            return BigDecimal.ZERO;
+        }
+        List<Material> materials = findActiveMaterialsForResourceType(resource.getType());
+        Map<UUID, Integer> quantityOverrides = extractMaterialQuantityOverrides(moduleContext);
+        BigDecimal total = BigDecimal.ZERO;
+
+        for (Material material : materials) {
+            BigDecimal unitPrice = material.getUnitPrice();
+            if (unitPrice == null || unitPrice.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            int qty = resolveRequiredQuantity(material, quantityOverrides);
+            if (qty <= 0) continue;
+            total = total.add(unitPrice.multiply(BigDecimal.valueOf(qty)));
+        }
+        return total.setScale(0, java.math.RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Trả về danh sách chi tiết vật tư kèm số lượng và đơn giá để ghi vào bill.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getMaterialBillLines(Resource resource, Map<String, Object> moduleContext) {
+        if (resource == null || resource.getType() == null || resource.getType().isBlank()) {
+            return List.of();
+        }
+        List<Material> materials = findActiveMaterialsForResourceType(resource.getType());
+        Map<UUID, Integer> quantityOverrides = extractMaterialQuantityOverrides(moduleContext);
+        List<Map<String, Object>> lines = new ArrayList<>();
+
+        for (Material material : materials) {
+            int qty = resolveRequiredQuantity(material, quantityOverrides);
+            if (qty <= 0) continue;
+            BigDecimal unitPrice = material.getUnitPrice() != null ? material.getUnitPrice() : BigDecimal.ZERO;
+            BigDecimal subtotal = unitPrice.multiply(BigDecimal.valueOf(qty)).setScale(0, java.math.RoundingMode.HALF_UP);
+            Map<String, Object> line = new HashMap<>();
+            line.put("materialId", material.getId().toString());
+            line.put("name", material.getName());
+            line.put("unit", material.getUnit());
+            line.put("quantity", qty);
+            line.put("unitPrice", unitPrice);
+            line.put("subtotal", subtotal);
+            lines.add(line);
+        }
+        return lines;
     }
 
     /**
@@ -250,6 +312,17 @@ public class MaterialService {
     }
 
     /**
+     * Lấy vật tư theo danh mục (MaterialCategory)
+     */
+    public List<Material> getMaterialsByCategory(UUID categoryId) {
+        return materialRepository.findByOwner_IdOrderByCreatedAtDesc(ownerScopeService.getScopedOwnerId())
+                .stream()
+                .filter(m -> m.getMaterialCategory() != null
+                        && m.getMaterialCategory().getId().equals(categoryId))
+                .toList();
+    }
+
+    /**
      * Lấy vật tư theo ID
      */
     public Material getMaterialById(UUID id) {
@@ -258,18 +331,33 @@ public class MaterialService {
     }
 
     /**
-     * Tạo vật tư mới
+     * Tạo vật tư mới.
+     *
+     * @param material       thông tin vật tư
+     * @param resourceTypeId ID loại tài nguyên, có thể null (vật tư độc lập)
+     * @param categoryId     ID danh mục vật tư, có thể null
      */
-    public Material createMaterial(Material material, UUID resourceTypeId) {
-        ResourceType resourceType = resourceTypeRepository.findById(resourceTypeId)
-                .orElseThrow(() -> new RuntimeException(
-                        "Không tìm thấy loại tài nguyên với ID: " + resourceTypeId));
+    public Material createMaterial(Material material, UUID resourceTypeId, UUID categoryId) {
+        // Gán loại tài nguyên (tùy chọn)
+        if (resourceTypeId != null) {
+            ResourceType resourceType = resourceTypeRepository.findById(resourceTypeId)
+                    .orElseThrow(() -> new RuntimeException(
+                            "Không tìm thấy loại tài nguyên với ID: " + resourceTypeId));
+            material.setResourceType(resourceType);
+        } else {
+            material.setResourceType(null);
+        }
 
-        material.setResourceType(resourceType);
+        // Gán danh mục (tùy chọn)
+        if (categoryId != null) {
+            materialCategoryRepository.findById(categoryId)
+                    .ifPresent(material::setMaterialCategory);
+        } else {
+            material.setMaterialCategory(null);
+        }
+
         material.setOwner(ownerScopeService.getScopedOwner());
-        material.setImageUrl(material.getImageUrl());
 
-        // Validate deduction mode
         if (material.getDeductionMode() == null ||
                 (!material.getDeductionMode().equals("AUTO_DEDUCT")
                         && !material.getDeductionMode().equals("CONFIRM_REQUIRED"))) {
@@ -277,13 +365,48 @@ public class MaterialService {
         }
 
         Material saved = materialRepository.save(material);
-        logger.info("✅ Đã tạo vật tư '{}' cho resource type '{}' (mode: {})",
-                saved.getName(), resourceType.getName(), saved.getDeductionMode());
+        String rtName = saved.getResourceType() != null ? saved.getResourceType().getName() : "Độc lập";
+        logger.info("Tạo vật tư '{}' — loại tài nguyên: {} (mode: {})",
+                saved.getName(), rtName, saved.getDeductionMode());
         return saved;
     }
 
+    /** Backward-compatible overload: không truyền categoryId */
+    public Material createMaterial(Material material, UUID resourceTypeId) {
+        return createMaterial(material, resourceTypeId, null);
+    }
+
     /**
-     * Cập nhật vật tư
+     * Cập nhật vật tư (bao gồm resourceType và category tùy chọn)
+     */
+    public Material updateMaterial(UUID id, Material materialData, UUID resourceTypeId, UUID categoryId) {
+        Material existing = getMaterialById(id);
+        // Cập nhật loại tài nguyên (null = gỡ liên kết)
+        if (resourceTypeId != null) {
+            resourceTypeRepository.findById(resourceTypeId).ifPresent(existing::setResourceType);
+        } else if (!materialData.equals(new Material())) {
+            // Nếu frontend gửi rõ ràng không có resourceTypeId thì gỡ liên kết
+            existing.setResourceType(null);
+        }
+        // Cập nhật category
+        if (categoryId != null) {
+            materialCategoryRepository.findById(categoryId).ifPresent(existing::setMaterialCategory);
+        } else {
+            existing.setMaterialCategory(null);
+        }
+        if (materialData.getName() != null) existing.setName(materialData.getName());
+        if (materialData.getUnit() != null) existing.setUnit(materialData.getUnit());
+        if (materialData.getQuantityPerBooking() > 0) existing.setQuantityPerBooking(materialData.getQuantityPerBooking());
+        if (materialData.getStockQuantity() >= 0) existing.setStockQuantity(materialData.getStockQuantity());
+        if (materialData.getUnitPrice() != null) existing.setUnitPrice(materialData.getUnitPrice());
+        if (materialData.getImageUrl() != null) existing.setImageUrl(materialData.getImageUrl());
+        if (materialData.getDeductionMode() != null) existing.setDeductionMode(materialData.getDeductionMode());
+        if (materialData.getStatus() != null) existing.setStatus(materialData.getStatus());
+        return materialRepository.save(existing);
+    }
+
+    /**
+     * Cập nhật vật tư (overload cũ)
      */
     public Material updateMaterial(UUID id, Material materialData) {
         Material existing = getMaterialById(id);
@@ -304,6 +427,13 @@ public class MaterialService {
             existing.setDeductionMode(materialData.getDeductionMode());
         if (materialData.getStatus() != null)
             existing.setStatus(materialData.getStatus());
+        // Cập nhật MaterialCategory
+        if (materialData.getMaterialCategory() != null && materialData.getMaterialCategory().getId() != null) {
+            materialCategoryRepository.findById(materialData.getMaterialCategory().getId())
+                    .ifPresent(existing::setMaterialCategory);
+        } else if (materialData.getMaterialCategory() == null) {
+            existing.setMaterialCategory(null);
+        }
 
         return materialRepository.save(existing);
     }

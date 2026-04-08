@@ -181,8 +181,7 @@ const ResourceTypeManagement = () => {
             domainGroup: tpl.domainGroup,
             defaultPricingStrategy: tpl.defaultPricingStrategy || 'HOURLY',
         });
-        // Auto-show advanced panel if template has module/domain
-        setShowAdvanced(!!(tpl.moduleCode || tpl.domainGroup));
+        setShowAdvanced(false);
         setModalVisible(true);
         message.success(`Đã áp dụng template "${tpl.name}". Điền mã và lưu để tạo.`);
     };

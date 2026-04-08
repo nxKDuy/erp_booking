@@ -2,16 +2,16 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
     Table, Button, Modal, Form, Input, Select, AutoComplete, message, Space, Card, Tag,
     DatePicker, Row, Col, Statistic, Divider, Typography,
-    Descriptions, Checkbox, Steps, Alert, Radio, InputNumber, Tabs, Badge, Image
+    Descriptions, Checkbox, Steps, Alert, Radio, InputNumber, Tabs, Badge, Image, Spin, Tooltip as AntTooltip, Segmented
 } from 'antd';
 import {
     PlusOutlined, MinusCircleOutlined, EyeOutlined, CloseCircleOutlined, CheckCircleOutlined,
-    ClockCircleOutlined, CalendarOutlined, UserOutlined,
+    ClockCircleOutlined, CalendarOutlined, UserOutlined, DollarOutlined,
     ShoppingCartOutlined, ReloadOutlined, MailOutlined, PhoneOutlined, DeleteOutlined,
     FileDoneOutlined, QrcodeOutlined, CreditCardOutlined, SearchOutlined,
-    DownloadOutlined, PrinterOutlined, BellOutlined, PictureOutlined
+    DownloadOutlined, PrinterOutlined, BellOutlined, PictureOutlined, AuditOutlined
 } from '@ant-design/icons';
-import { bookingAPI, resourceAPI, comboAPI, paymentAPI, resourceTypeAPI, materialAPI, getUser } from '../../services/api';
+import { bookingAPI, resourceAPI, comboAPI, paymentAPI, resourceTypeAPI, materialAPI, getUser, invoiceAPI, materialCategoryAPI } from '../../services/api';
 import {
     appendPaymentNotificationStore,
     markPaymentNotificationReadById,
@@ -65,6 +65,24 @@ function BookingManagement() {
     const [modalVisible, setModalVisible] = useState(false);
     const [detailVisible, setDetailVisible] = useState(false);
     const [selectedBooking, setSelectedBooking] = useState(null);
+    const [invoiceModalVisible, setInvoiceModalVisible] = useState(false);
+    const [currentInvoice, setCurrentInvoice] = useState(null);
+    const [invoiceLoading, setInvoiceLoading] = useState(false);
+    // Material confirmation before completing booking
+    const [matConfirmVisible, setMatConfirmVisible] = useState(false);
+    const [matConfirmBooking, setMatConfirmBooking] = useState(null);
+    // Cancel modal
+    const [cancelModalVisible, setCancelModalVisible] = useState(false);
+    const [cancelTargetBooking, setCancelTargetBooking] = useState(null);
+    const [cancelReason, setCancelReason] = useState('');
+    // 'refund' | 'keep' | 'partial'
+    const [depositOption, setDepositOption] = useState('refund');
+    const [retainDeposit, setRetainDeposit] = useState(null);
+    // 'amount' | 'percent'
+    const [retainMode, setRetainMode] = useState('amount');
+    const [retainPercent, setRetainPercent] = useState(null);
+    // override khi booking không có depositAmount (người dùng nhập tay)
+    const [cancelDepositOverride, setCancelDepositOverride] = useState(null);
     const [selectedRowKeys, setSelectedRowKeys] = useState([]);
     const [currentStep, setCurrentStep] = useState(0);
 
@@ -87,18 +105,7 @@ function BookingManagement() {
     const [materialPreview, setMaterialPreview] = useState([]);
     const [materialAdjustments, setMaterialAdjustments] = useState({});
     const [materialPreviewLoading, setMaterialPreviewLoading] = useState(false);
-    const [qrModalVisible, setQrModalVisible] = useState(false);
-    const [qrPaymentData, setQrPaymentData] = useState(null);
-    const [paymentOptionVisible, setPaymentOptionVisible] = useState(false);
-    const [paymentTargetBooking, setPaymentTargetBooking] = useState(null);
-    const [paymentMethodSelected, setPaymentMethodSelected] = useState('VNPAY');
-    const [paymentModeSelected, setPaymentModeSelected] = useState('FULL');
-    const [depositAmountSelected, setDepositAmountSelected] = useState(null);
-    const [sendPaymentLinkEmail, setSendPaymentLinkEmail] = useState(false);
-    const [receiverEmail, setReceiverEmail] = useState('');
-    const [paymentSubmitting, setPaymentSubmitting] = useState(false);
-    const [paymentLinkDeliveryMap, setPaymentLinkDeliveryMap] = useState({});
-    const [paymentMonitorVisible, setPaymentMonitorVisible] = useState(true);
+    // Payment monitoring (SSE passive – không tạo thanh toán từ trang này)
     const [paymentTrackers, setPaymentTrackers] = useState({});
     const [paymentNotifications, setPaymentNotifications] = useState(() => readPaymentNotifications());
     const [nowTick, setNowTick] = useState(Date.now());
@@ -312,7 +319,7 @@ function BookingManagement() {
         );
 
         return (resourceBookings || []).filter((booking) => {
-            if (booking?.status === 'CANCELLED') return false;
+            if (booking?.status === 'CANCELLED' || booking?.status === 'COMPLETED') return false;
             const bookingStart = dayjs(booking.startTime).subtract(cleanupBufferMinutes, 'minute');
             const bookingEnd = dayjs(booking.endTime).add(cleanupBufferMinutes, 'minute');
             return startMoment.isBefore(bookingEnd) && endMoment.isAfter(bookingStart);
@@ -408,7 +415,7 @@ function BookingManagement() {
 
         const hourlyCount = {};
         (resourceBookings || []).forEach((booking) => {
-            if (booking?.status === 'CANCELLED') return;
+            if (booking?.status === 'CANCELLED' || booking?.status === 'COMPLETED') return;
             const hour = dayjs(booking.startTime).hour();
             hourlyCount[hour] = (hourlyCount[hour] || 0) + 1;
         });
@@ -591,7 +598,7 @@ function BookingManagement() {
         }
 
         (resourceBookings || []).forEach((booking) => {
-            if (booking?.status === 'CANCELLED') return;
+            if (booking?.status === 'CANCELLED' || booking?.status === 'COMPLETED') return;
             const bookingStart = dayjs(booking.startTime).subtract(cleanupBufferMinutes, 'minute');
             const bookingEnd = dayjs(booking.endTime).add(cleanupBufferMinutes, 'minute');
             if (!targetDay.isSame(bookingStart, 'day')
@@ -620,74 +627,133 @@ function BookingManagement() {
         };
     }, [resourceBookings, selectedResource]);
 
-    const mergeDisabledByPredicate = useCallback((selectedDate, baseMap, predicate) => {
-        const hourToMinutes = new Map();
+    // Hàm helper: merge thêm một dải [fromMs, toMs) vào disabled map
+    const mergeBlockRange = useCallback((disabledMins, disabledHrsSet, selDayStart, fromMs, toMs) => {
+        const selDayStartMs = selDayStart.valueOf();
+        const selDayEndMs = selDayStartMs + 24 * 60 * 60 * 1000;
+        const clampFrom = Math.max(fromMs, selDayStartMs);
+        const clampTo = Math.min(toMs, selDayEndMs);
+        if (clampFrom >= clampTo) return;
 
-        for (let hour = 0; hour < 24; hour++) {
-            hourToMinutes.set(hour, new Set(baseMap.disabledMinutes[hour] || []));
+        const fromMinOfDay = Math.floor((clampFrom - selDayStartMs) / 60000);
+        const toMinOfDay = Math.ceil((clampTo - selDayStartMs) / 60000);
+
+        for (let minOfDay = fromMinOfDay; minOfDay < toMinOfDay; minOfDay++) {
+            const h = Math.floor(minOfDay / 60);
+            const m = minOfDay % 60;
+            if (!disabledMins[h]) disabledMins[h] = new Set();
+            disabledMins[h].add(m);
         }
-
-        for (let hour = 0; hour < 24; hour++) {
-            for (let minute = 0; minute < 60; minute++) {
-                const candidate = dayjs(selectedDate)
-                    .hour(hour)
-                    .minute(minute)
-                    .second(0)
-                    .millisecond(0);
-                if (predicate(candidate)) {
-                    hourToMinutes.get(hour).add(minute);
-                }
-            }
+        for (let h = 0; h < 24; h++) {
+            if (disabledMins[h] && disabledMins[h].size >= 60) disabledHrsSet.add(h);
         }
-
-        const disabledHours = [];
-        const disabledMinutes = {};
-
-        for (let hour = 0; hour < 24; hour++) {
-            const minutes = Array.from(hourToMinutes.get(hour)).sort((a, b) => a - b);
-            if (minutes.length >= 60) {
-                disabledHours.push(hour);
-            }
-            if (minutes.length > 0) {
-                disabledMinutes[hour] = minutes;
-            }
-        }
-
-        return {
-            disabledHours,
-            disabledMinutes
-        };
     }, []);
 
+    const finalizeMap = useCallback((disabledMins, disabledHrsSet) => {
+        const result = { disabledHours: Array.from(disabledHrsSet).sort((a, b) => a - b), disabledMinutes: {} };
+        for (const h of Object.keys(disabledMins)) {
+            const arr = Array.from(disabledMins[h]).sort((a, b) => a - b);
+            if (arr.length > 0) result.disabledMinutes[Number(h)] = arr;
+        }
+        return result;
+    }, []);
+
+    /**
+     * buildStartPickerLockMap - O(n bookings) thay vì O(1440 × n)
+     * Không còn tạo 1440 dayjs objects nữa.
+     */
     const buildStartPickerLockMap = useCallback((selectedDate) => {
         const baseMap = buildDisabledMinutesMap(selectedDate, true, null);
-        if (!endTime) {
-            return baseMap;
+
+        const disabledMins = {};
+        const disabledHrsSet = new Set(baseMap.disabledHours);
+        for (const [h, mins] of Object.entries(baseMap.disabledMinutes)) {
+            disabledMins[Number(h)] = new Set(mins);
         }
 
-        const endMoment = dayjs(endTime);
-        return mergeDisabledByPredicate(selectedDate, baseMap, (candidateStart) => {
-            if (!candidateStart.isBefore(endMoment)) {
-                return true;
-            }
-            return hasTimeConflict(candidateStart, endMoment);
-        });
-    }, [buildDisabledMinutesMap, endTime, hasTimeConflict, mergeDisabledByPredicate]);
+        const selDayStart = dayjs(selectedDate).startOf('day');
 
+        if (!endTime) {
+            return finalizeMap(disabledMins, disabledHrsSet);
+        }
+
+        const endMs = dayjs(endTime).valueOf();
+        const cleanupBuffer = Math.max(0, Number(
+            selectedResource?.dynamicAttributes?.cleanupBufferMinutes
+            ?? selectedResource?.dynamicAttributes?.bufferMinutes
+            ?? 1
+        ) || 0);
+
+        // Block start >= endTime (start phải trước end)
+        mergeBlockRange(disabledMins, disabledHrsSet, selDayStart, endMs, Infinity);
+
+        // Block start < bookingEnd + buffer cho các booking có endTime > bookingStart - buffer
+        // Nghĩa là: với endTime cố định, nếu endMs > bStartMs thì mọi start < bEndMs đều xung đột
+        let minValidStartMs = -Infinity;
+        for (const booking of (resourceBookings || [])) {
+            if (booking?.status === 'CANCELLED' || booking?.status === 'COMPLETED') continue;
+            const bStartMs = dayjs(booking.startTime).subtract(cleanupBuffer, 'minute').valueOf();
+            const bEndMs = dayjs(booking.endTime).add(cleanupBuffer, 'minute').valueOf();
+            if (endMs > bStartMs) {
+                minValidStartMs = Math.max(minValidStartMs, bEndMs);
+            }
+        }
+        if (minValidStartMs > -Infinity) {
+            // Block all start times < minValidStartMs
+            mergeBlockRange(disabledMins, disabledHrsSet, selDayStart, -Infinity, minValidStartMs);
+        }
+
+        return finalizeMap(disabledMins, disabledHrsSet);
+    }, [buildDisabledMinutesMap, endTime, resourceBookings, selectedResource, mergeBlockRange, finalizeMap]);
+
+    /**
+     * buildEndPickerLockMap - O(n bookings) thay vì O(1440 × n)
+     * Không còn tạo 1440 dayjs objects nữa.
+     */
     const buildEndPickerLockMap = useCallback((selectedDate) => {
         const minEndMoment = startTime ? dayjs(startTime) : null;
         const baseMap = buildDisabledMinutesMap(selectedDate, true, minEndMoment);
-        if (!minEndMoment) {
-            return baseMap;
+
+        const disabledMins = {};
+        const disabledHrsSet = new Set(baseMap.disabledHours);
+        for (const [h, mins] of Object.entries(baseMap.disabledMinutes)) {
+            disabledMins[Number(h)] = new Set(mins);
         }
 
-        return mergeDisabledByPredicate(selectedDate, baseMap, (candidateEnd) => {
-            if (!candidateEnd.isAfter(minEndMoment)) {
-                return true;
+        const selDayStart = dayjs(selectedDate).startOf('day');
+
+        if (!minEndMoment) {
+            return finalizeMap(disabledMins, disabledHrsSet);
+        }
+
+        const minEndMs = minEndMoment.valueOf();
+        const cleanupBuffer = Math.max(0, Number(
+            selectedResource?.dynamicAttributes?.cleanupBufferMinutes
+            ?? selectedResource?.dynamicAttributes?.bufferMinutes
+            ?? 1
+        ) || 0);
+
+        // Block end <= startTime (end phải sau start)
+        mergeBlockRange(disabledMins, disabledHrsSet, selDayStart, -Infinity, minEndMs + 1);
+
+        // Block end > bookingStart - buffer cho các booking có minEnd < bookingEnd + buffer
+        // Nghĩa là: với startTime cố định, nếu minEndMs < bEndMs thì mọi end > bStartMs đều xung đột
+        let maxValidEndMs = Infinity;
+        for (const booking of (resourceBookings || [])) {
+            if (booking?.status === 'CANCELLED' || booking?.status === 'COMPLETED') continue;
+            const bStartMs = dayjs(booking.startTime).subtract(cleanupBuffer, 'minute').valueOf();
+            const bEndMs = dayjs(booking.endTime).add(cleanupBuffer, 'minute').valueOf();
+            if (minEndMs < bEndMs) {
+                maxValidEndMs = Math.min(maxValidEndMs, bStartMs);
             }
-            return hasTimeConflict(minEndMoment, candidateEnd);
-        });
-    }, [buildDisabledMinutesMap, hasTimeConflict, mergeDisabledByPredicate, startTime]);
+        }
+        if (maxValidEndMs !== Infinity) {
+            // Block all end times >= maxValidEndMs
+            mergeBlockRange(disabledMins, disabledHrsSet, selDayStart, maxValidEndMs, Infinity);
+        }
+
+        return finalizeMap(disabledMins, disabledHrsSet);
+    }, [buildDisabledMinutesMap, startTime, resourceBookings, selectedResource, mergeBlockRange, finalizeMap]);
 
     const countDisabledMinutes = useCallback((lockMap) => {
         let count = 0;
@@ -697,17 +763,52 @@ function BookingManagement() {
         return count;
     }, []);
 
+    // Cache lockMap theo ngày để tránh tính lại khi Ant Design gọi disabledTime liên tục
+    const startLockCacheRef = useRef({ depKey: null, map: new Map() });
+    const endLockCacheRef   = useRef({ depKey: null, map: new Map() });
+
+    const startLockDepKey = `${endTime ? dayjs(endTime).valueOf() : ''}_${(resourceBookings || []).length}_${selectedResource?.id || ''}`;
+    const endLockDepKey   = `${startTime ? dayjs(startTime).valueOf() : ''}_${(resourceBookings || []).length}_${selectedResource?.id || ''}`;
+
+    const buildStartPickerLockMapCached = useCallback((selectedDate) => {
+        const dateKey = dayjs(selectedDate).format('YYYY-MM-DD');
+        const cache = startLockCacheRef.current;
+        if (cache.depKey !== startLockDepKey) {
+            cache.depKey = startLockDepKey;
+            cache.map = new Map();
+        }
+        if (!cache.map.has(dateKey)) {
+            cache.map.set(dateKey, buildStartPickerLockMap(selectedDate));
+        }
+        return cache.map.get(dateKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [buildStartPickerLockMap, startLockDepKey]);
+
+    const buildEndPickerLockMapCached = useCallback((selectedDate) => {
+        const dateKey = dayjs(selectedDate).format('YYYY-MM-DD');
+        const cache = endLockCacheRef.current;
+        if (cache.depKey !== endLockDepKey) {
+            cache.depKey = endLockDepKey;
+            cache.map = new Map();
+        }
+        if (!cache.map.has(dateKey)) {
+            cache.map.set(dateKey, buildEndPickerLockMap(selectedDate));
+        }
+        return cache.map.get(dateKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [buildEndPickerLockMap, endLockDepKey]);
+
     const isDayFullyLockedForStart = useCallback((dateValue) => {
         const day = dayjs(dateValue).startOf('day');
-        const lockMap = buildStartPickerLockMap(day);
+        const lockMap = buildStartPickerLockMapCached(day);
         return countDisabledMinutes(lockMap) >= 1440;
-    }, [buildStartPickerLockMap, countDisabledMinutes]);
+    }, [buildStartPickerLockMapCached, countDisabledMinutes]);
 
     const isDayFullyLockedForEnd = useCallback((dateValue) => {
         const day = dayjs(dateValue).startOf('day');
-        const lockMap = buildEndPickerLockMap(day);
+        const lockMap = buildEndPickerLockMapCached(day);
         return countDisabledMinutes(lockMap) >= 1440;
-    }, [buildEndPickerLockMap, countDisabledMinutes]);
+    }, [buildEndPickerLockMapCached, countDisabledMinutes]);
 
     /**
      * Calculate price with combos and decorators
@@ -767,6 +868,27 @@ function BookingManagement() {
             });
         }
 
+        // Vật tư tiêu hao - cộng vào tổng bill (khớp với backend)
+        const materialItems = (materialPreview || []).filter(item => {
+            const qty = Number(materialAdjustments?.[item?.materialId] ?? item?.quantityPerBooking ?? 0);
+            const unitPrice = Number(item?.unitPrice || 0);
+            return qty > 0 && unitPrice > 0;
+        });
+        if (materialItems.length > 0) {
+            materialItems.forEach(item => {
+                const qty = Number(materialAdjustments?.[item?.materialId] ?? item?.quantityPerBooking ?? 1);
+                const unitPrice = Number(item?.unitPrice || 0);
+                const subtotal = unitPrice * qty;
+                price += subtotal;
+                breakdown.push({
+                    name: `Vật tư: ${item.name}`,
+                    formula: `${unitPrice.toLocaleString('vi-VN')}đ/${item.unit} × ${qty} ${item.unit}`,
+                    amount: subtotal,
+                    type: 'material'
+                });
+            });
+        }
+
         // Combo giảm giá theo điều kiện (không ghi đè giá cứng finalPrice)
         if (combo) {
             const applicableTypes = combo.applicableResourceTypes || [];
@@ -799,71 +921,72 @@ function BookingManagement() {
         }
 
         let totalPrice = price;
-        const basePrice = price; // Lưu giá cơ bản để tính phụ phí
 
-        // Decorators - Tính trên GIÁ CƠ BẢN (basePrice), KHÔNG tích lũy
-        if (decs.vat) {
-            const vat = basePrice * 0.1;
-            totalPrice += vat;
-            breakdown.push({
-                name: 'VAT 10%',
-                formula: `${basePrice.toLocaleString('vi-VN')} × 10%`,
-                amount: vat,
-                type: 'tax'
-            });
-        }
-
+        // Decorators - Tính TUẦN TỰ (sequential) để khớp với backend Decorator Pattern
+        // Mỗi phụ phí tính trên tổng sau khi đã cộng phụ phí trước đó
         if (decs.serviceFee) {
-            const fee = basePrice * 0.05;
+            const base = totalPrice;
+            const fee = base * 0.05;
             totalPrice += fee;
             breakdown.push({
                 name: 'Phí dịch vụ 5%',
-                formula: `${basePrice.toLocaleString('vi-VN')} × 5%`,
+                formula: `${Math.round(base).toLocaleString('vi-VN')} × 5%`,
                 amount: fee,
                 type: 'fee'
             });
         }
 
+        if (decs.vat) {
+            const base = totalPrice;
+            const vat = base * 0.1;
+            totalPrice += vat;
+            breakdown.push({
+                name: 'VAT 10%',
+                formula: `${Math.round(base).toLocaleString('vi-VN')} × 10%`,
+                amount: vat,
+                type: 'tax'
+            });
+        }
+
         if (decs.peakHour) {
-            const peak = basePrice * 0.2;
+            const base = totalPrice;
+            const peak = base * 0.2;
             totalPrice += peak;
             breakdown.push({
                 name: 'Phụ thu giờ cao điểm 20%',
-                formula: `${basePrice.toLocaleString('vi-VN')} × 20%`,
+                formula: `${Math.round(base).toLocaleString('vi-VN')} × 20%`,
                 amount: peak,
                 type: 'surcharge'
             });
         }
 
         if (decs.holiday) {
-            const holiday = basePrice * 0.3;
+            const base = totalPrice;
+            const holiday = base * 0.3;
             totalPrice += holiday;
             breakdown.push({
                 name: 'Phụ thu ngày lễ 30%',
-                formula: `${basePrice.toLocaleString('vi-VN')} × 30%`,
+                formula: `${Math.round(base).toLocaleString('vi-VN')} × 30%`,
                 amount: holiday,
                 type: 'surcharge'
             });
         }
 
-        // Custom Decorators - Phí do admin nhập trực tiếp
+        // Custom Decorators - Phí do admin nhập trực tiếp (cũng tính tuần tự)
         customDecs.forEach((cd) => {
             if (cd.name && cd.price) {
                 const priceStr = String(cd.price).trim();
                 let customFee = 0;
                 let formula = '';
 
-                // Xử lý ký tự %, +, -
                 if (priceStr.includes('%')) {
-                    // Phần trăm: +10%, -5%, 10%
                     const percentMatch = priceStr.match(/([+-]?\d+\.?\d*)%/);
                     if (percentMatch) {
                         const percent = parseFloat(percentMatch[1]);
                         customFee = totalPrice * (percent / 100);
-                        formula = `${(totalPrice).toLocaleString('vi-VN')} × ${percent}%`;
+                        formula = `${Math.round(totalPrice).toLocaleString('vi-VN')} × ${percent}%`;
                     }
                 } else {
-                    // Số tiền cố định: +50000, -10000, 50000
                     const amount = parseFloat(priceStr.replace(/[.,\s]/g, ''));
                     if (!isNaN(amount)) {
                         customFee = amount;
@@ -885,7 +1008,7 @@ function BookingManagement() {
 
         setFinalPrice(Math.round(totalPrice));
         setPriceBreakdown(breakdown);
-    }, [calculateDuration, getPricingUnitLabel, selectedCinemaSlot?.ticketPrice, selectedModuleCode, watchedCinemaTicketCount]);
+    }, [calculateDuration, getPricingUnitLabel, materialAdjustments, materialPreview, selectedCinemaSlot?.ticketPrice, selectedModuleCode, watchedCinemaTicketCount]);
 
     const mapBookingsWithResource = useCallback((bookingsRes, resourcesRes) => {
         return (bookingsRes || []).map(booking => {
@@ -987,7 +1110,6 @@ function BookingManagement() {
     useEffect(() => {
         const handleFocusPayment = (event) => {
             const bookingId = event?.detail?.bookingId;
-            setPaymentMonitorVisible(true);
             if (!bookingId) return;
 
             const booking = (bookings || []).find((b) => b.id === bookingId);
@@ -1176,6 +1298,7 @@ function BookingManagement() {
 
             const hasModuleContext = Object.keys(moduleContextPayload).length > 0;
 
+            const depositAmt = Number(merged.depositAmount || 0);
             const bookingData = {
                 customerName: merged.customerName,
                 customerPhone: merged.customerPhone,
@@ -1188,6 +1311,7 @@ function BookingManagement() {
                 decorators: decoratorsList,
                 comboId: isSelectedComboEligible ? selectedCombo.id : null,
                 moduleContext: hasModuleContext ? moduleContextPayload : null,
+                depositAmount: depositAmt > 0 ? depositAmt : null,
             };
 
             // Realtime availability check (backend strategy)
@@ -1493,17 +1617,95 @@ function BookingManagement() {
     }, [filteredBookings]);
 
     /**
+     * Mở xem hóa đơn cho 1 booking
+     */
+    const openInvoiceForBooking = useCallback(async (bookingId) => {
+        setInvoiceLoading(true);
+        setInvoiceModalVisible(true);
+        setCurrentInvoice(null);
+        try {
+            const inv = await invoiceAPI.getByBookingId(bookingId);
+            setCurrentInvoice(inv);
+        } catch {
+            message.warning('Booking này chưa có hóa đơn. Hóa đơn được tạo khi booking được xác nhận.');
+            setInvoiceModalVisible(false);
+        } finally {
+            setInvoiceLoading(false);
+        }
+    }, []);
+
+    /**
      * Cancel single booking
      */
+    const openCancelModal = useCallback(async (bookingOrId) => {
+        const booking = typeof bookingOrId === 'object'
+            ? bookingOrId
+            : bookings.find(b => b.id === bookingOrId);
+        if (!booking) return;
+
+        setCancelTargetBooking(booking);
+        setCancelReason('');
+        setDepositOption('refund');
+        setRetainDeposit(null);
+        setRetainMode('amount');
+        setRetainPercent(null);
+        setCancelDepositOverride(null);
+        setCancelModalVisible(true);
+
+        // Nếu depositAmount trên booking = 0/null, thử lấy từ invoice (sync đáng tin cậy hơn)
+        if (!Number(booking.depositAmount)) {
+            try {
+                const inv = await invoiceAPI.getByBookingId(booking.id);
+                if (inv && Number(inv.depositAmount) > 0) {
+                    // Ghi nhận override để hiển thị đúng trong modal
+                    setCancelDepositOverride(Number(inv.depositAmount));
+                    // Cũng cập nhật booking object để hiển thị đúng
+                    setCancelTargetBooking(prev => ({ ...prev, depositAmount: Number(inv.depositAmount) }));
+                }
+            } catch (_) {
+                // Không có invoice hoặc lỗi -> bỏ qua, người dùng nhập tay
+            }
+        }
+    }, [bookings]);
+
     const handleCancel = useCallback(async (id) => {
+        openCancelModal(id);
+    }, [openCancelModal]);
+
+    const handleConfirmCancel = useCallback(async () => {
+        if (!cancelTargetBooking?.id) return;
+        const dep = Number(cancelDepositOverride ?? cancelTargetBooking.depositAmount ?? 0);
+        let actualRetain = null;
+        if (dep > 0) {
+            if (depositOption === 'keep') {
+                actualRetain = dep;
+            } else if (depositOption === 'partial') {
+                if (retainMode === 'percent') {
+                    const pct = Math.min(Math.max(Number(retainPercent || 0), 0), 99);
+                    actualRetain = Math.round(dep * pct / 100);
+                } else {
+                    actualRetain = Number(retainDeposit || 0);
+                }
+            }
+            // 'refund' → actualRetain = null (hoàn toàn bộ)
+        }
         try {
-            await bookingAPI.cancel(id);
+            await bookingAPI.cancel(cancelTargetBooking.id, {
+                reason: cancelReason || null,
+                retainDeposit: actualRetain,
+            });
             message.success('Đã hủy đơn đặt lịch');
+            setCancelModalVisible(false);
+            setCancelTargetBooking(null);
+            if (selectedBooking?.id === cancelTargetBooking.id) {
+                setDetailVisible(false);
+                setSelectedBooking(null);
+            }
             fetchBookingsData(true);
         } catch (error) {
-            message.error('Lỗi khi hủy');
+            message.error(error?.message || 'Lỗi khi hủy');
         }
-    }, [fetchBookingsData]);
+    }, [cancelTargetBooking, cancelReason, depositOption, retainDeposit, retainMode, retainPercent, cancelDepositOverride, fetchBookingsData, selectedBooking]);
 
     /**
      * Confirm single booking
@@ -1639,146 +1841,6 @@ function BookingManagement() {
         });
     }, [bookings, startPaymentStream, stopPaymentStream]);
 
-    const openPaymentOptionModal = (booking) => {
-        setPaymentTargetBooking(booking);
-        setPaymentMethodSelected('VNPAY');
-        setPaymentModeSelected('FULL');
-        setDepositAmountSelected(null);
-        setSendPaymentLinkEmail(Boolean(booking?.customerEmail));
-        setReceiverEmail(booking?.customerEmail || '');
-        setPaymentOptionVisible(true);
-    };
-
-    const handleConfirmPaymentOption = async () => {
-        if (!paymentTargetBooking?.id || paymentSubmitting) return;
-
-        if (paymentModeSelected === 'DEPOSIT') {
-            const total = Number(paymentTargetBooking?.totalPrice || 0);
-            const amount = Number(depositAmountSelected || 0);
-            if (amount <= 0) {
-                message.error('Vui lòng nhập số tiền cọc lớn hơn 0');
-                return;
-            }
-            if (total > 0 && amount >= total) {
-                message.error('Số tiền cọc phải nhỏ hơn tổng tiền đơn');
-                return;
-            }
-        }
-
-        if (paymentMethodSelected === 'VNPAY' && sendPaymentLinkEmail) {
-            const email = (receiverEmail || '').trim();
-            if (!email) {
-                message.error('Vui lòng nhập email nhận link thanh toán');
-                return;
-            }
-            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-            if (!emailRegex.test(email)) {
-                message.error('Email nhận link không hợp lệ');
-                return;
-            }
-        }
-
-        setPaymentSubmitting(true);
-        try {
-            if (paymentMethodSelected === 'VNPAY') {
-                const response = await paymentAPI.createVnpay(
-                    paymentTargetBooking.id,
-                    '',
-                    window.location.origin + '/payment-result',
-                    paymentModeSelected,
-                    null,
-                    paymentModeSelected === 'DEPOSIT' ? depositAmountSelected : null,
-                    sendPaymentLinkEmail,
-                    (receiverEmail || '').trim() || null
-                );
-
-                updateBookingPaymentLocally(paymentTargetBooking.id, {
-                    paymentMethod: 'VNPAY',
-                    paymentStatus: response?.paymentStatus || 'PENDING',
-                    paymentMode: response?.paymentMode || paymentModeSelected,
-                    paymentAmount: response?.amountToPay,
-                    remainingAmount: response?.remainingAmount,
-                });
-
-                setPaymentTrackers((prev) => ({
-                    ...prev,
-                    [paymentTargetBooking.id]: {
-                        bookingId: paymentTargetBooking.id,
-                        paymentStatus: response?.paymentStatus || 'PENDING',
-                        paymentMethod: 'VNPAY',
-                        paymentAmount: response?.amountToPay,
-                        remainingAmount: response?.remainingAmount,
-                        expiresAt: response?.expiresAt,
-                        closed: false,
-                    }
-                }));
-                setPaymentMonitorVisible(true);
-
-                const sentByEmail = Boolean(sendPaymentLinkEmail && response?.paymentLinkEmailSent);
-
-                if (sendPaymentLinkEmail) {
-                    if (sentByEmail) {
-                        setPaymentLinkDeliveryMap((prev) => ({
-                            ...prev,
-                            [paymentTargetBooking.id]: {
-                                status: 'SENT',
-                                email: response?.paymentLinkEmail || (receiverEmail || '').trim(),
-                                message: `Đã gửi email lúc ${dayjs().format('HH:mm:ss')}`,
-                                at: dayjs().toISOString(),
-                            },
-                        }));
-                        message.success(`Đã gửi thanh toán VNPay qua email tới ${response.paymentLinkEmail}. Hạn link: ${response.expiresAt}`);
-                    } else {
-                        const reason = response?.paymentLinkEmailError || 'Chưa gửi được email link thanh toán. Vui lòng kiểm tra cấu hình SMTP hoặc thử lại.';
-                        setPaymentLinkDeliveryMap((prev) => ({
-                            ...prev,
-                            [paymentTargetBooking.id]: {
-                                status: 'FAILED',
-                                email: (receiverEmail || '').trim(),
-                                message: reason,
-                                at: dayjs().toISOString(),
-                            },
-                        }));
-                        message.error(reason);
-                    }
-                } else {
-                    message.success('Đã tạo link thanh toán. Hệ thống sẽ mở trang thanh toán VNPay.');
-                    if (response?.paymentUrl) {
-                        window.open(response.paymentUrl, '_blank', 'noopener,noreferrer');
-                    }
-                }
-
-                startPaymentStream(paymentTargetBooking.id);
-            } else {
-                const response = await paymentAPI.createQr(
-                    paymentTargetBooking.id,
-                    paymentModeSelected,
-                    null,
-                    paymentModeSelected === 'DEPOSIT' ? depositAmountSelected : null
-                );
-
-                updateBookingPaymentLocally(paymentTargetBooking.id, {
-                    paymentMethod: 'QR',
-                    paymentStatus: response?.paymentStatus || 'PENDING',
-                    paymentMode: response?.paymentMode || paymentModeSelected,
-                    paymentAmount: response?.amountToPay,
-                    remainingAmount: response?.remainingAmount,
-                });
-
-                setQrPaymentData(response);
-                setQrModalVisible(true);
-                message.success('Đã tạo mã QR tại quầy.');
-                startPaymentStream(paymentTargetBooking.id);
-            }
-
-            setPaymentOptionVisible(false);
-            setPaymentTargetBooking(null);
-        } catch (error) {
-            message.error(error.message || 'Không thể tạo thanh toán');
-        } finally {
-            setPaymentSubmitting(false);
-        }
-    };
 
     const handleStepChange = async (targetStep) => {
         if (targetStep === currentStep) return;
@@ -1799,38 +1861,37 @@ function BookingManagement() {
         }
     };
 
-    const handleConfirmQrPaid = useCallback(async () => {
-        try {
-            if (!qrPaymentData?.bookingId) return;
-            const updated = await paymentAPI.confirmQr(qrPaymentData.bookingId, 'ADMIN_QR_CONFIRMED');
-            updateBookingPaymentLocally(qrPaymentData.bookingId, {
-                paymentMethod: updated?.paymentMethod || 'QR',
-                paymentStatus: updated?.paymentStatus || 'PAID',
-                paidAmount: updated?.paidAmount,
-                remainingAmount: updated?.remainingAmount,
-                paidAt: updated?.paidAt,
-            });
-            message.success('Đã xác nhận thanh toán QR');
-            setQrModalVisible(false);
-            setQrPaymentData(null);
-            startPaymentStream(qrPaymentData.bookingId);
-        } catch (error) {
-            message.error('Xác nhận thanh toán QR thất bại: ' + error.message);
-        }
-    }, [qrPaymentData, startPaymentStream, updateBookingPaymentLocally]);
 
     /**
      * Complete booking - Hoàn thành booking (trigger trừ vật tư)
      */
-    const handleComplete = useCallback(async (id) => {
+    // Mở modal xác nhận vật tư trước khi hoàn thành
+    const handleComplete = useCallback((bookingOrId) => {
+        const booking = typeof bookingOrId === 'object'
+            ? bookingOrId
+            : bookings.find(b => b.id === bookingOrId);
+        if (!booking) return;
+        setMatConfirmBooking(booking);
+        setMatConfirmVisible(true);
+    }, [bookings]);
+
+    // Thực sự hoàn thành sau khi đã xác nhận vật tư
+    const handleConfirmComplete = useCallback(async (bookingId) => {
         try {
-            await bookingAPI.complete(id);
-            message.success('Đã hoàn thành booking! Vật tư tiêu hao đã được xử lý.');
+            await bookingAPI.complete(bookingId);
+            message.success('Hoàn thành booking. Hóa đơn đã được xuất chính thức.');
+            setMatConfirmVisible(false);
+            setMatConfirmBooking(null);
+            // Đóng detail modal nếu đang mở
+            if (selectedBooking?.id === bookingId) {
+                setDetailVisible(false);
+                setSelectedBooking(null);
+            }
             fetchBookingsData(true);
         } catch (error) {
             message.error('Lỗi khi hoàn thành: ' + (error.message || ''));
         }
-    }, [fetchBookingsData]);
+    }, [fetchBookingsData, selectedBooking]);
 
     /**
      * Handle resource selection
@@ -1891,6 +1952,17 @@ function BookingManagement() {
         setModalVisible(true);
         setCurrentStep(0);
         form.resetFields();
+        setSelectedResource(null);
+        setStartTime(null);
+        setEndTime(null);
+        setSelectedCombo(null);
+        setDecorators({ vat: false, serviceFee: false, peakHour: false, holiday: false });
+        setCustomDecorators([]);
+        setFinalPrice(0);
+        setPriceBreakdown([]);
+        setEligibleCombos([]);
+        setResourceBookings([]);
+        setMaterialPreview([]);
         setMaterialAdjustments({});
         setSlotAnchorDate(dayjs().startOf('day'));
     };
@@ -2012,6 +2084,14 @@ function BookingManagement() {
                         onClick={() => showDetail(record)}
                     >
                         Chi tiết
+                    </Button>
+                    <Button
+                        type="link"
+                        icon={<AuditOutlined />}
+                        onClick={() => openInvoiceForBooking(record.id)}
+                        title="Xem hóa đơn"
+                    >
+                        Hóa đơn
                     </Button>
                 </Space>
             ),
@@ -2158,7 +2238,7 @@ function BookingManagement() {
                             }}
                             disabledTime={(current) => {
                                 const selectedDate = current ? dayjs(current) : dayjs();
-                                const lockMap = buildStartPickerLockMap(selectedDate);
+                                const lockMap = buildStartPickerLockMapCached(selectedDate);
                                 return {
                                     disabledHours: () => lockMap.disabledHours,
                                     disabledMinutes: (hour) => lockMap.disabledMinutes[hour] || []
@@ -2207,7 +2287,7 @@ function BookingManagement() {
                             }}
                             disabledTime={(current) => {
                                 const selectedDate = current ? dayjs(current) : dayjs();
-                                const lockMap = buildEndPickerLockMap(selectedDate);
+                                const lockMap = buildEndPickerLockMapCached(selectedDate);
                                 return {
                                     disabledHours: () => lockMap.disabledHours,
                                     disabledMinutes: (hour) => lockMap.disabledMinutes[hour] || []
@@ -2396,48 +2476,82 @@ function BookingManagement() {
                                 }
                             ]}
                         />
-                        {materialPreview.length > 0 && (
-                            <Alert
-                                style={{ marginTop: 12 }}
-                                type="info"
-                                showIcon
-                                message={`Chi phí vật tư dự kiến: ${materialEstimatedCost.toLocaleString('vi-VN')}đ`}
-                                description="Chi phí này là tham chiếu vận hành, chưa cộng vào tổng giá booking mặc định."
-                            />
-                        )}
                     </Card>
 
-                    {/* Hiển thị chi tiết giá dạng table */}
-                    {finalPrice > 0 && (
-                        <Card title="Chi tiết giá" style={{ marginBottom: 16 }}>
-                            {priceBreakdown.map((item, idx) => (
-                                <Row key={idx} style={{ marginBottom: 8 }}>
-                                    <Col span={12}>
-                                        <Text>{item.name}</Text>
-                                    </Col>
+                    {/* Bill chi tiết phân theo section */}
+                    {finalPrice > 0 && (() => {
+                        const serviceItems  = priceBreakdown.filter(i => !i.type || i.type === 'base');
+                        const materialItems2 = priceBreakdown.filter(i => i.type === 'material');
+                        const comboItems    = priceBreakdown.filter(i => i.type === 'combo' || i.type === 'combo-invalid');
+                        const surchargeItems= priceBreakdown.filter(i => i.type === 'surcharge' || i.type === 'custom');
+                        const materialTotal = materialItems2.reduce((s, i) => s + (i.amount || 0), 0);
+                        const surchargeTotal= surchargeItems.reduce((s, i) => s + (i.amount || 0), 0);
+                        const comboTotal    = comboItems.reduce((s, i) => s + (i.amount || 0), 0);
+                        const serviceTotal  = serviceItems.reduce((s, i) => s + (i.amount || 0), 0);
+
+                        const BillSection = ({ label, color, bg, items, sectionTotal, showTotal }) => (
+                            items.length > 0 ? (
+                                <div style={{ marginBottom: 12 }}>
+                                    <div style={{ background: bg, borderLeft: `3px solid ${color}`, padding: '4px 10px', marginBottom: 6, borderRadius: '0 4px 4px 0' }}>
+                                        <Text strong style={{ color, fontSize: 12 }}>{label}</Text>
+                                        {showTotal && sectionTotal !== 0 && (
+                                            <span style={{ float: 'right', color, fontWeight: 700, fontSize: 12 }}>
+                                                {sectionTotal >= 0 ? '+' : ''}{Math.round(sectionTotal).toLocaleString('vi-VN')}đ
+                                            </span>
+                                        )}
+                                    </div>
+                                    {items.map((item, idx) => (
+                                        <Row key={idx} style={{ padding: '2px 10px', marginBottom: 2 }}>
+                                            <Col span={14}><Text style={{ fontSize: 13 }}>{item.name}</Text></Col>
+                                            <Col span={10} style={{ textAlign: 'right' }}>
+                                                <Text strong style={{ fontSize: 13, color: item.amount < 0 ? '#ff4d4f' : undefined }}>
+                                                    {item.amount >= 0 ? '+' : ''}{Math.round(item.amount || 0).toLocaleString('vi-VN')}đ
+                                                </Text>
+                                            </Col>
+                                            {item.formula && (
+                                                <Col span={24} style={{ fontSize: 11, color: '#aaa', paddingLeft: 0 }}>{item.formula}</Col>
+                                            )}
+                                        </Row>
+                                    ))}
+                                </div>
+                            ) : null
+                        );
+
+                        return (
+                            <Card
+                                title={<span><DollarOutlined style={{ marginRight: 6, color: '#52c41a' }} /> Hóa đơn chi tiết</span>}
+                                style={{ marginBottom: 16 }}
+                                bodyStyle={{ padding: '12px 16px' }}
+                            >
+                                <BillSection label="Phí dịch vụ đặt lịch" color="#1677ff" bg="#e6f4ff" items={serviceItems} sectionTotal={serviceTotal} showTotal />
+                                {materialItems2.length > 0 && (
+                                    <BillSection label="Vật tư tiêu hao" color="#722ed1" bg="#f9f0ff" items={materialItems2} sectionTotal={materialTotal} showTotal />
+                                )}
+                                <BillSection label="Giảm giá / Combo" color="#f5222d" bg="#fff1f0" items={comboItems} sectionTotal={comboTotal} showTotal />
+                                <BillSection label="Phụ phí" color="#fa8c16" bg="#fff7e6" items={surchargeItems} sectionTotal={surchargeTotal} showTotal />
+                                <Divider style={{ margin: '8px 0' }} />
+                                <Row>
+                                    <Col span={12}><Text strong style={{ fontSize: 15 }}>Tổng thanh toán</Text></Col>
                                     <Col span={12} style={{ textAlign: 'right' }}>
-                                        <Text strong>{item.amount >= 0 ? '+' : ''}{item.amount?.toLocaleString('vi-VN')}đ</Text>
+                                        <Text strong style={{ fontSize: 20, color: '#52c41a' }}>
+                                            {finalPrice?.toLocaleString('vi-VN')}đ
+                                        </Text>
                                     </Col>
-                                    {item.formula && (
-                                        <Col span={24} style={{ fontSize: '12px', color: '#888' }}>
-                                            {item.formula}
-                                        </Col>
-                                    )}
                                 </Row>
-                            ))}
-                            <Divider />
-                            <Row>
-                                <Col span={12}>
-                                    <Text strong style={{ fontSize: 16 }}>Tổng cộng:</Text>
-                                </Col>
-                                <Col span={12} style={{ textAlign: 'right' }}>
-                                    <Text strong style={{ fontSize: 18, color: '#52c41a' }}>
-                                        {finalPrice?.toLocaleString('vi-VN')}đ
-                                    </Text>
-                                </Col>
-                            </Row>
-                        </Card>
-                    )}
+                                {materialItems2.length > 0 && (
+                                    <Row style={{ marginTop: 4 }}>
+                                        <Col span={24}>
+                                            <Text type="secondary" style={{ fontSize: 11 }}>
+                                                Trong đó: Dịch vụ {Math.round(serviceTotal + comboTotal).toLocaleString('vi-VN')}đ
+                                                &nbsp;|&nbsp; Vật tư {Math.round(materialTotal).toLocaleString('vi-VN')}đ
+                                                {surchargeTotal !== 0 && <>&nbsp;|&nbsp; Phụ phí {Math.round(surchargeTotal).toLocaleString('vi-VN')}đ</>}
+                                            </Text>
+                                        </Col>
+                                    </Row>
+                                )}
+                            </Card>
+                        );
+                    })()}
 
                     <Form.Item label="Gói Combo">
                         <Select
@@ -2548,6 +2662,42 @@ function BookingManagement() {
                     </Form.Item>
                     <Form.Item label="Ghi chú" name="notes">
                         <Input.TextArea rows={3} placeholder="Ghi chú thêm..." />
+                    </Form.Item>
+
+                    {/* Cọc */}
+                    <Form.Item
+                        label={
+                            <span>
+                                Tiền cọc
+                                <Text type="secondary" style={{ fontSize: 11, marginLeft: 6, fontWeight: 400 }}>
+                                    (tùy chọn – sẽ trừ vào hóa đơn cuối)
+                                </Text>
+                            </span>
+                        }
+                        name="depositAmount"
+                    >
+                        <InputNumber
+                            style={{ width: '100%' }}
+                            min={0}
+                            formatter={v => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                            parser={v => v.replace(/,/g, '')}
+                            addonAfter="đ"
+                            placeholder="Để trống nếu không thu cọc"
+                        />
+                    </Form.Item>
+                    <Form.Item noStyle shouldUpdate>
+                        {() => {
+                            const dep = Number(form.getFieldValue('depositAmount') || 0);
+                            const total = Number(finalPrice || 0);
+                            if (dep <= 0 || total <= 0) return null;
+                            return (
+                                <div style={{ background: '#e6f4ff', border: '1px solid #91caff', borderRadius: 8, padding: '8px 12px', marginBottom: 12 }}>
+                                    <Text style={{ fontSize: 12 }}>
+                                        Cọc: <strong>{dep.toLocaleString('vi-VN')}đ</strong> — Còn lại cần thu: <strong style={{ color: '#1677ff' }}>{Math.max(total - dep, 0).toLocaleString('vi-VN')}đ</strong>
+                                    </Text>
+                                </div>
+                            );
+                        }}
                     </Form.Item>
                 </div>
             )
@@ -2709,15 +2859,15 @@ function BookingManagement() {
                 <Button icon={<PrinterOutlined />} onClick={handlePrintReport}>
                     In báo cáo
                 </Button>
-                <Button icon={<BellOutlined />} onClick={() => setPaymentMonitorVisible((v) => !v)}>
-                    Theo dõi thanh toán
-                    <Badge
-                        count={unreadPaymentNotificationCount}
-                        size="small"
-                        offset={[6, -2]}
-                        style={{ marginInlineStart: 4 }}
-                    />
-                </Button>
+                {unreadPaymentNotificationCount > 0 && (
+                    <Badge count={unreadPaymentNotificationCount} size="small">
+                        <Button icon={<BellOutlined />} onClick={() => {
+                            setPaymentNotifications(prev => prev.map(n => ({ ...n, read: true })));
+                        }}>
+                            Thông báo thanh toán
+                        </Button>
+                    </Badge>
+                )}
                 <Button
                     danger
                     icon={<DeleteOutlined />}
@@ -2745,95 +2895,6 @@ function BookingManagement() {
                     Xóa đã chọn ({selectedRowKeys.length})
                 </Button>
             </Space>
-
-            {paymentMonitorVisible && (
-                <Card
-                    size="small"
-                    style={{ marginBottom: 12, border: '1px solid #d6e4ff', background: '#f8fbff' }}
-                    title={<Space><BellOutlined /> Trung tâm theo dõi thanh toán</Space>}
-                    extra={<Button size="small" onClick={() => setPaymentMonitorVisible(false)}>Ẩn</Button>}
-                >
-                    <Space direction="vertical" style={{ width: '100%' }} size={8}>
-                        {Object.values(paymentTrackers)
-                            .filter((item) => !item.closed)
-                            .slice(0, 6)
-                            .map((item) => {
-                                const secLeft = item.expiresAt ? Math.max(0, dayjs(item.expiresAt).diff(dayjs(nowTick), 'second')) : null;
-                                const mm = secLeft != null ? String(Math.floor(secLeft / 60)).padStart(2, '0') : null;
-                                const ss = secLeft != null ? String(secLeft % 60).padStart(2, '0') : null;
-                                return (
-                                    <Alert
-                                        key={item.bookingId}
-                                        showIcon
-                                        type={item.paymentStatus === 'PAID' ? 'success' : 'info'}
-                                        message={
-                                            item.paymentStatus === 'PAID'
-                                                ? `Đơn #${String(item.bookingId).slice(0, 8)}: Thanh toán thành công`
-                                                : `Đơn #${String(item.bookingId).slice(0, 8)}: Đang chờ thanh toán`
-                                        }
-                                        description={
-                                            <Space direction="vertical" size={2}>
-                                                <Text>Số tiền: {Number(item.paymentAmount || 0).toLocaleString('vi-VN')}đ</Text>
-                                                <Text type="secondary">Còn lại: {Number(item.remainingAmount || 0).toLocaleString('vi-VN')}đ</Text>
-                                                {secLeft != null && item.paymentStatus !== 'PAID' && (
-                                                    <Text type={secLeft <= 60 ? 'danger' : 'secondary'}>
-                                                        Thời gian còn lại: {mm}:{ss}
-                                                    </Text>
-                                                )}
-                                            </Space>
-                                        }
-                                        action={
-                                            <Button
-                                                size="small"
-                                                onClick={() => setPaymentTrackers((prev) => ({
-                                                    ...prev,
-                                                    [item.bookingId]: { ...prev[item.bookingId], closed: true }
-                                                }))}
-                                            >
-                                                Đóng
-                                            </Button>
-                                        }
-                                    />
-                                );
-                            })}
-
-                        {paymentNotifications.length > 0 && (
-                            <Card size="small" title="Thông báo thanh toán" style={{ marginTop: 4 }}>
-                                <Space direction="vertical" style={{ width: '100%' }} size={6}>
-                                    {paymentNotifications.slice(0, 8).map((n) => (
-                                        <Alert
-                                            key={n.id}
-                                            type={n.read ? 'info' : 'success'}
-                                            showIcon
-                                            message={n.title}
-                                            description={
-                                                <Space direction="vertical" size={0}>
-                                                    <Text type="secondary" style={{ fontSize: 12 }}>{n.description}</Text>
-                                                    <Text type="secondary" style={{ fontSize: 11 }}>{dayjs(n.createdAt).format('HH:mm:ss DD/MM')}</Text>
-                                                </Space>
-                                            }
-                                            action={
-                                                <Button
-                                                    size="small"
-                                                    onClick={() => {
-                                                        markPaymentNotificationRead(n.id);
-                                                        const booking = bookings.find((b) => b.id === n.bookingId);
-                                                        if (booking) {
-                                                            showDetail(booking);
-                                                        }
-                                                    }}
-                                                >
-                                                    Xem
-                                                </Button>
-                                            }
-                                        />
-                                    ))}
-                                </Space>
-                            </Card>
-                        )}
-                    </Space>
-                </Card>
-            )}
 
             {/* Table */}
             <Table
@@ -2896,159 +2957,6 @@ function BookingManagement() {
                         )}
                     </div>
                 </Form>
-            </Modal>
-
-            {/* Detail modal */}
-            <Modal
-                title={<span><QrcodeOutlined /> Thanh toán QR (Admin)</span>}
-                open={qrModalVisible}
-                onCancel={() => {
-                    setQrModalVisible(false);
-                    setQrPaymentData(null);
-                }}
-                footer={[
-                    <Button key="cancel" onClick={() => {
-                        setQrModalVisible(false);
-                        setQrPaymentData(null);
-                    }}>
-                        Đóng
-                    </Button>,
-                    <Button key="confirm" type="primary" onClick={handleConfirmQrPaid}>
-                        Đã nhận tiền, xác nhận PAID
-                    </Button>
-                ]}
-                width="min(560px, 95vw)"
-            >
-                {qrPaymentData && (
-                    <div style={{ textAlign: 'center' }}>
-                        <p><strong>Booking:</strong> {qrPaymentData.bookingId}</p>
-                        <p><strong>Hình thức:</strong> {qrPaymentData.paymentModeLabel || qrPaymentData.paymentMode}</p>
-                        <p><strong>Cần thanh toán:</strong> {qrPaymentData.amountToPay?.toLocaleString('vi-VN')}đ</p>
-                        <p><strong>Còn lại sau đợt này:</strong> {qrPaymentData.remainingAmount?.toLocaleString('vi-VN')}đ</p>
-                        <p><strong>Nội dung CK:</strong> {qrPaymentData.content}</p>
-                        <img
-                            src={qrPaymentData.qrImageUrl}
-                            alt="QR Payment"
-                            style={{ maxWidth: '100%', border: '1px solid #f0f0f0', borderRadius: 8 }}
-                        />
-                    </div>
-                )}
-            </Modal>
-
-            <Modal
-                title={<span><CreditCardOutlined /> Tạo thanh toán</span>}
-                open={paymentOptionVisible}
-                onCancel={() => {
-                    setPaymentOptionVisible(false);
-                    setPaymentTargetBooking(null);
-                }}
-                onOk={handleConfirmPaymentOption}
-                okButtonProps={{ loading: paymentSubmitting }}
-                okText={paymentMethodSelected === 'VNPAY' ? 'Gửi thanh toán' : 'Tạo mã QR tại quầy'}
-                cancelText="Hủy"
-            >
-                <Space direction="vertical" style={{ width: '100%' }} size="middle">
-                    <Alert
-                        type="info"
-                        showIcon
-                        message={`Đơn #${paymentTargetBooking?.id || ''}`}
-                        description={`Tổng tiền: ${Number(paymentTargetBooking?.totalPrice || 0).toLocaleString('vi-VN')}đ`}
-                    />
-
-                    <div>
-                        <Text strong>Phương thức thanh toán</Text>
-                        <Radio.Group
-                            style={{ display: 'flex', marginTop: 8, gap: 16 }}
-                            value={paymentMethodSelected}
-                            onChange={(e) => setPaymentMethodSelected(e.target.value)}
-                        >
-                            <Radio value="VNPAY">Link thanh toán VNPay</Radio>
-                            <Radio value="QR" disabled={!isAdmin}>QR tại quầy</Radio>
-                        </Radio.Group>
-                    </div>
-
-                    <div>
-                        <Text strong>Chế độ thanh toán</Text>
-                        <Radio.Group
-                            style={{ display: 'flex', marginTop: 8, gap: 16 }}
-                            value={paymentModeSelected}
-                            onChange={(e) => setPaymentModeSelected(e.target.value)}
-                        >
-                            <Radio value="FULL">Thanh toán toàn phần</Radio>
-                            <Radio value="DEPOSIT">Thanh toán đặt cọc</Radio>
-                        </Radio.Group>
-                    </div>
-
-                    {paymentModeSelected === 'DEPOSIT' && (
-                        <div>
-                            <Text strong>Số tiền đặt cọc (VND)</Text>
-                            <div style={{ marginTop: 8 }}>
-                                <InputNumber
-                                    min={1000}
-                                    value={depositAmountSelected}
-                                    onChange={(value) => setDepositAmountSelected(Number(value || 0))}
-                                    formatter={formatVndInput}
-                                    parser={parseVndInput}
-                                    addonAfter="đ"
-                                    style={{ width: '100%' }}
-                                />
-                                <Text type="secondary" style={{ fontSize: 12 }}>
-                                    Ví dụ: 1.500.000đ
-                                </Text>
-                            </div>
-                        </div>
-                    )}
-
-                    {paymentMethodSelected === 'VNPAY' && (
-                        <Card size="small" style={{ background: '#fafcff' }}>
-                            <Space direction="vertical" style={{ width: '100%' }} size={8}>
-                                <Checkbox
-                                    checked={sendPaymentLinkEmail}
-                                    onChange={(e) => setSendPaymentLinkEmail(e.target.checked)}
-                                >
-                                    Gửi link thanh toán qua email cho khách
-                                </Checkbox>
-                                {sendPaymentLinkEmail && (
-                                    <Input
-                                        prefix={<MailOutlined />}
-                                        placeholder="Email nhận link thanh toán"
-                                        value={receiverEmail}
-                                        onChange={(e) => setReceiverEmail(e.target.value)}
-                                    />
-                                )}
-                                <Text type="secondary" style={{ fontSize: 12 }}>
-                                    Link VNPay mặc định có hiệu lực 15 phút. Khách mở link để tự nhập thông tin thẻ.
-                                </Text>
-                                {paymentTargetBooking?.id && paymentLinkDeliveryMap[paymentTargetBooking.id] && (
-                                    <Alert
-                                        showIcon
-                                        type={paymentLinkDeliveryMap[paymentTargetBooking.id].status === 'SENT' ? 'success' : 'error'}
-                                        message={paymentLinkDeliveryMap[paymentTargetBooking.id].status === 'SENT'
-                                            ? 'Trạng thái gửi mail: ĐÃ GỬI'
-                                            : 'Trạng thái gửi mail: THẤT BẠI'}
-                                        description={
-                                            <Space direction="vertical" size={2}>
-                                                <Text>{paymentLinkDeliveryMap[paymentTargetBooking.id].message}</Text>
-                                                {paymentLinkDeliveryMap[paymentTargetBooking.id].email && (
-                                                    <Text type="secondary">Email: {paymentLinkDeliveryMap[paymentTargetBooking.id].email}</Text>
-                                                )}
-                                            </Space>
-                                        }
-                                    />
-                                )}
-                            </Space>
-                        </Card>
-                    )}
-
-                    {paymentMethodSelected === 'QR' && (
-                        <Alert
-                            type="info"
-                            showIcon
-                            message="QR tại quầy"
-                            description="Hệ thống sẽ tạo mã QR để khách quét và thanh toán trực tiếp tại quầy."
-                        />
-                    )}
-                </Space>
             </Modal>
 
             {/* Detail modal */}
@@ -3177,56 +3085,82 @@ function BookingManagement() {
                                             })()}
                                         </Descriptions.Item>
 
-                                        {/* Decorators áp dụng */}
-                                        <Descriptions.Item label={<Text strong>Phụ phí áp dụng</Text>} span={2}>
-                                            {selectedBooking.decorators && selectedBooking.decorators.length > 0 ? (
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                                    {selectedBooking.decorators.map((d, i) => {
-                                                        // Parse decorator string: "VAT: +50000đ" hoặc "ServiceFee: +25000đ"
-                                                        const parts = d.split(': ');
-                                                        let name = parts[0];
-                                                        const value = parts[1];
+                                        {/* Hóa đơn chi tiết theo section */}
+                                        <Descriptions.Item label={<Text strong>Hóa đơn chi tiết</Text>} span={2}>
+                                            {(() => {
+                                                const decoratorNameMap = {
+                                                    'VAT': 'Thuế VAT 10%', 'ServiceFee': 'Phí dịch vụ 5%',
+                                                    'Service Fee': 'Phí dịch vụ 5%', 'PeakHour': 'Giờ cao điểm +20%',
+                                                    'Peak Hour': 'Giờ cao điểm +20%', 'Holiday': 'Ngày lễ +30%'
+                                                };
+                                                const allDecorators = selectedBooking.decorators || [];
+                                                const materialLines = allDecorators.filter(d => d.startsWith('Vật tư -'));
+                                                const otherLines = allDecorators.filter(d => !d.startsWith('Vật tư -'));
+                                                const baseBookingFee = Number(selectedBooking.baseBookingFee || selectedBooking.resourceBasePrice || 0);
+                                                const materialFee = Number(selectedBooking.materialFee || 0);
 
-                                                        // Map English decorator names to Vietnamese
-                                                        const decoratorNameMap = {
-                                                            'VAT': 'Thuế VAT 10%',
-                                                            'ServiceFee': 'Phí dịch vụ 5%',
-                                                            'Service Fee': 'Phí dịch vụ 5%',
-                                                            'PeakHour': 'Giờ cao điểm +20%',
-                                                            'Peak Hour': 'Giờ cao điểm +20%',
-                                                            'Holiday': 'Ngày lễ +30%'
-                                                        };
+                                                const DecoratorRow = ({ d, bg, border, nameColor }) => {
+                                                    const parts = d.split(': ');
+                                                    let name = parts[0];
+                                                    const value = parts.slice(1).join(': ');
+                                                    name = decoratorNameMap[name] || name;
+                                                    return (
+                                                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 10px', background: bg, borderRadius: 4, border: `1px solid ${border}`, marginBottom: 4 }}>
+                                                            <Text style={{ fontSize: 13, color: nameColor }}>{name}</Text>
+                                                            <Text strong style={{ fontSize: 13 }}>{value}</Text>
+                                                        </div>
+                                                    );
+                                                };
 
-                                                        name = decoratorNameMap[name] || name;
-
-                                                        return (
-                                                            <div key={i} style={{
-                                                                display: 'flex',
-                                                                justifyContent: 'space-between',
-                                                                alignItems: 'center',
-                                                                padding: '8px 12px',
-                                                                background: '#fff7e6',
-                                                                borderRadius: '4px',
-                                                                border: '1px solid #ffd591'
-                                                            }}>
-                                                                <Text strong style={{ color: '#d46b08' }}>{name}</Text>
-                                                                <Text strong style={{ fontSize: '14px', color: '#52c41a' }}>{value}</Text>
+                                                return (
+                                                    <div style={{ width: '100%' }}>
+                                                        {/* Phí đặt lịch cơ bản */}
+                                                        {baseBookingFee > 0 && (
+                                                            <div style={{ marginBottom: 8 }}>
+                                                                <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4, fontWeight: 600, color: '#1677ff' }}>PHÍ DỊCH VỤ ĐẶT LỊCH</Text>
+                                                                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 10px', background: '#e6f4ff', borderRadius: 4, border: '1px solid #91caff' }}>
+                                                                    <Text style={{ fontSize: 13 }}>Phí dịch vụ cơ bản</Text>
+                                                                    <Text strong style={{ fontSize: 13 }}>+{baseBookingFee.toLocaleString('vi-VN')}đ</Text>
+                                                                </div>
                                                             </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            ) : (
-                                                <Text type="secondary" italic>Không có phụ phí</Text>
-                                            )}
-                                        </Descriptions.Item>
-
-                                        {/* Tổng tiền */}
-                                        <Descriptions.Item label={<Text strong style={{ fontSize: '15px' }}>Tổng tiền</Text>} span={2}>
-                                            <div style={{ padding: '12px', background: '#f6ffed', borderRadius: '4px', border: '2px solid #52c41a' }}>
-                                                <Text strong style={{ color: '#52c41a', fontSize: 20 }}>
-                                                    {selectedBooking.totalPrice?.toLocaleString('vi-VN')}đ
-                                                </Text>
-                                            </div>
+                                                        )}
+                                                        {/* Vật tư */}
+                                                        {materialLines.length > 0 && (
+                                                            <div style={{ marginBottom: 8 }}>
+                                                                <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4, fontWeight: 600, color: '#722ed1' }}>VẬT TƯ TIÊU HAO</Text>
+                                                                {materialLines.map((d, i) => <DecoratorRow key={i} d={d.replace('Vật tư - ', '')} bg="#f9f0ff" border="#d3adf7" nameColor="#722ed1" />)}
+                                                                <div style={{ textAlign: 'right', paddingRight: 10, fontSize: 12, color: '#722ed1' }}>
+                                                                    Tổng vật tư: <strong>+{materialFee.toLocaleString('vi-VN')}đ</strong>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                        {/* Giảm giá + phụ phí */}
+                                                        {otherLines.length > 0 && (
+                                                            <div style={{ marginBottom: 8 }}>
+                                                                <Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4, fontWeight: 600, color: '#fa8c16' }}>PHỤ PHÍ / GIẢM GIÁ</Text>
+                                                                {otherLines.map((d, i) => <DecoratorRow key={i} d={d} bg="#fff7e6" border="#ffd591" nameColor="#d46b08" />)}
+                                                            </div>
+                                                        )}
+                                                        {allDecorators.length === 0 && baseBookingFee === 0 && (
+                                                            <Text type="secondary" italic>Không có chi tiết hóa đơn</Text>
+                                                        )}
+                                                        <Divider style={{ margin: '8px 0' }} />
+                                                        {/* Tổng */}
+                                                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', background: '#f6ffed', borderRadius: 6, border: '2px solid #52c41a' }}>
+                                                            <Text strong style={{ fontSize: 15 }}>Tổng thanh toán</Text>
+                                                            <Text strong style={{ fontSize: 20, color: '#52c41a' }}>
+                                                                {selectedBooking.totalPrice?.toLocaleString('vi-VN')}đ
+                                                            </Text>
+                                                        </div>
+                                                        {materialFee > 0 && (
+                                                            <Text type="secondary" style={{ fontSize: 11, marginTop: 4, display: 'block' }}>
+                                                                Dịch vụ: {baseBookingFee.toLocaleString('vi-VN')}đ
+                                                                &nbsp;|&nbsp; Vật tư: {materialFee.toLocaleString('vi-VN')}đ
+                                                            </Text>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })()}
                                         </Descriptions.Item>
 
                                         <Descriptions.Item label={<Text strong>Hình thức thanh toán</Text>}>
@@ -3306,15 +3240,15 @@ function BookingManagement() {
                                                 {Number(selectedBooking.remainingAmount || 0).toLocaleString('vi-VN')}đ
                                             </Descriptions.Item>
                                         </Descriptions>
+                                        {selectedBooking.paymentStatus !== 'PAID' && (
+                                            <Alert
+                                                type="info"
+                                                showIcon
+                                                message="Thanh toán được xử lý tại trang Hóa đơn"
+                                                description="Vào mục Hóa đơn, mở hóa đơn tương ứng và chọn 'Tạo thanh toán' (VNPay, QR hoặc Tiền mặt)."
+                                            />
+                                        )}
                                         <Space>
-                                            <Button
-                                                type="primary"
-                                                icon={<CreditCardOutlined />}
-                                                disabled={selectedBooking.paymentStatus === 'PAID'}
-                                                onClick={() => openPaymentOptionModal(selectedBooking)}
-                                            >
-                                                Tạo thanh toán
-                                            </Button>
                                             <Button
                                                 type="primary"
                                                 icon={<CheckCircleOutlined />}
@@ -3328,12 +3262,10 @@ function BookingManagement() {
                                             <Button
                                                 danger
                                                 icon={<CloseCircleOutlined />}
-                                                disabled={selectedBooking.status !== 'PENDING'}
-                                                onClick={async () => {
-                                                    await handleCancel(selectedBooking.id);
-                                                }}
+                                                disabled={!['PENDING', 'CONFIRMED'].includes(selectedBooking.status)}
+                                                onClick={() => openCancelModal(selectedBooking)}
                                             >
-                                                Hủy
+                                                Hủy đặt lịch
                                             </Button>
                                             <Button
                                                 icon={<FileDoneOutlined />}
@@ -3352,7 +3284,614 @@ function BookingManagement() {
                     />
                 )}
             </Modal>
+
+            {/* Modal hủy đặt lịch */}
+            <Modal
+                title={<span><CloseCircleOutlined style={{ color: '#ff4d4f', marginRight: 8 }} />Hủy đặt lịch</span>}
+                open={cancelModalVisible}
+                onCancel={() => setCancelModalVisible(false)}
+                onOk={handleConfirmCancel}
+                okText="Xác nhận hủy"
+                okButtonProps={{ danger: true }}
+                cancelText="Không hủy"
+                width="min(480px, 95vw)"
+            >
+                {cancelTargetBooking && (
+                    <Space direction="vertical" style={{ width: '100%' }} size={14}>
+                        <Alert
+                            type="warning" showIcon
+                            message={`Đặt lịch #${cancelTargetBooking.id?.slice(0, 8)}… – ${cancelTargetBooking.customerName}`}
+                            description={`Tổng tiền: ${Number(cancelTargetBooking.totalPrice || 0).toLocaleString('vi-VN')}đ · Cọc thỏa thuận: ${Number(cancelTargetBooking.depositAmount || 0).toLocaleString('vi-VN')}đ`}
+                        />
+
+                        <div>
+                            <Text strong>Lý do hủy</Text>
+                            <Input.TextArea
+                                style={{ marginTop: 6 }}
+                                rows={2}
+                                value={cancelReason}
+                                onChange={e => setCancelReason(e.target.value)}
+                                placeholder="Nhập lý do hủy (sẽ ghi vào hóa đơn)..."
+                            />
+                        </div>
+
+                        {(() => {
+                            const hasDeposit = Number(cancelTargetBooking?.depositAmount ?? 0) > 0;
+                            const dep = Number(cancelDepositOverride ?? cancelTargetBooking?.depositAmount ?? 0);
+                            const partialVal = depositOption === 'partial'
+                                ? (retainMode === 'percent'
+                                    ? Math.round(dep * Math.min(Math.max(Number(retainPercent || 0), 0), 99) / 100)
+                                    : Number(retainDeposit || 0))
+                                : 0;
+                            const retained =
+                                depositOption === 'keep'    ? dep :
+                                depositOption === 'partial' ? partialVal : 0;
+                            const refunded = Math.max(dep - retained, 0);
+
+                            return (
+                                <div style={{ border: '1px solid #d9d9d9', borderRadius: 8, padding: '14px 16px', background: '#fafafa' }}>
+                                    <Space style={{ marginBottom: 10 }} align="center">
+                                        <Text strong>Xử lý tiền cọc</Text>
+                                        {dep > 0
+                                            ? <Tag color="orange">{dep.toLocaleString('vi-VN')}đ</Tag>
+                                            : <Tag color="default">Chưa có cọc</Tag>
+                                        }
+                                    </Space>
+
+                                    {/* Nhập cọc thực tế nếu booking không có sẵn */}
+                                    {!hasDeposit && (
+                                        <div style={{ marginBottom: 12 }}>
+                                            <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
+                                                Booking này không ghi nhận cọc. Nhập số tiền đã thu thực tế (nếu có):
+                                            </Text>
+                                            <InputNumber
+                                                style={{ width: '100%' }}
+                                                min={0}
+                                                value={cancelDepositOverride}
+                                                onChange={v => { setCancelDepositOverride(v == null ? null : Number(v)); setRetainDeposit(null); setRetainPercent(null); }}
+                                                formatter={v => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                                                parser={v => v.replace(/,/g, '')}
+                                                addonAfter="đ"
+                                                placeholder="0 = không thu cọc"
+                                            />
+                                        </div>
+                                    )}
+
+                                    <Radio.Group
+                                        value={depositOption}
+                                        onChange={e => {
+                                            setDepositOption(e.target.value);
+                                            setRetainDeposit(null);
+                                        }}
+                                        style={{ width: '100%' }}
+                                    >
+                                        <Space direction="vertical" style={{ width: '100%' }} size={8}>
+                                            {/* Option 1: Hoàn toàn bộ */}
+                                            <div style={{
+                                                border: `2px solid ${depositOption === 'refund' ? '#1677ff' : '#d9d9d9'}`,
+                                                borderRadius: 8, padding: '10px 14px',
+                                                background: depositOption === 'refund' ? '#e6f4ff' : '#fff',
+                                                cursor: 'pointer',
+                                            }} onClick={() => { setDepositOption('refund'); setRetainDeposit(null); }}>
+                                                <Radio value="refund">
+                                                    <Text strong>Hoàn lại toàn bộ cho khách</Text>
+                                                </Radio>
+                                                <div style={{ paddingLeft: 24, marginTop: 2 }}>
+                                                    <Text type="secondary" style={{ fontSize: 12 }}>
+                                                        Khách nhận lại: <strong style={{ color: '#1677ff' }}>{dep.toLocaleString('vi-VN')}đ</strong> · Hệ thống giữ: <strong>0đ</strong>
+                                                    </Text>
+                                                </div>
+                                            </div>
+
+                                            {/* Option 2: Giữ một phần */}
+                                            <div style={{
+                                                border: `2px solid ${depositOption === 'partial' ? '#fa8c16' : '#d9d9d9'}`,
+                                                borderRadius: 8, padding: '10px 14px',
+                                                background: depositOption === 'partial' ? '#fff7e6' : '#fff',
+                                                cursor: 'pointer',
+                                            }} onClick={() => { setDepositOption('partial'); setRetainDeposit(null); }}>
+                                                <Radio value="partial">
+                                                    <Text strong>Giữ một phần (phí hủy)</Text>
+                                                </Radio>
+                                                {depositOption === 'partial' && (
+                                                    <div style={{ paddingLeft: 24, marginTop: 10 }}>
+                                                        {/* Toggle nhập theo tiền / phần trăm */}
+                                                        <Segmented
+                                                            size="small"
+                                                            options={[
+                                                                { label: 'Nhập số tiền', value: 'amount' },
+                                                                { label: 'Nhập %', value: 'percent' },
+                                                            ]}
+                                                            value={retainMode}
+                                                            onChange={v => { setRetainMode(v); setRetainDeposit(null); setRetainPercent(null); }}
+                                                            style={{ marginBottom: 8 }}
+                                                        />
+
+                                                        {retainMode === 'amount' ? (
+                                                            <InputNumber
+                                                                style={{ width: '100%' }}
+                                                                min={1}
+                                                                max={dep - 1}
+                                                                value={retainDeposit}
+                                                                onChange={v => setRetainDeposit(Number(v || 0))}
+                                                                formatter={v => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                                                                parser={v => v.replace(/,/g, '')}
+                                                                addonAfter="đ"
+                                                                placeholder={`0 – ${(dep - 1).toLocaleString('vi-VN')}đ`}
+                                                                autoFocus
+                                                            />
+                                                        ) : (
+                                                            <InputNumber
+                                                                style={{ width: '100%' }}
+                                                                min={1}
+                                                                max={99}
+                                                                value={retainPercent}
+                                                                onChange={v => setRetainPercent(Number(v || 0))}
+                                                                addonAfter="%"
+                                                                placeholder="1 – 99%"
+                                                                autoFocus
+                                                            />
+                                                        )}
+
+                                                        {partialVal > 0 && (
+                                                            <div style={{ marginTop: 6, display: 'flex', gap: 16 }}>
+                                                                <Text type="secondary" style={{ fontSize: 12 }}>
+                                                                    Giữ lại: <strong style={{ color: '#fa8c16' }}>{partialVal.toLocaleString('vi-VN')}đ</strong>
+                                                                    {retainMode === 'percent' && retainPercent > 0 && (
+                                                                        <span style={{ color: '#888' }}> ({retainPercent}%)</span>
+                                                                    )}
+                                                                </Text>
+                                                                <Text type="secondary" style={{ fontSize: 12 }}>
+                                                                    Hoàn lại: <strong style={{ color: '#1677ff' }}>{Math.max(dep - partialVal, 0).toLocaleString('vi-VN')}đ</strong>
+                                                                </Text>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {/* Option 3: Giữ toàn bộ */}
+                                            <div style={{
+                                                border: `2px solid ${depositOption === 'keep' ? '#ff4d4f' : '#d9d9d9'}`,
+                                                borderRadius: 8, padding: '10px 14px',
+                                                background: depositOption === 'keep' ? '#fff2f0' : '#fff',
+                                                cursor: 'pointer',
+                                            }} onClick={() => { setDepositOption('keep'); setRetainDeposit(null); }}>
+                                                <Radio value="keep">
+                                                    <Text strong>Giữ toàn bộ (phí hủy)</Text>
+                                                </Radio>
+                                                <div style={{ paddingLeft: 24, marginTop: 2 }}>
+                                                    <Text type="secondary" style={{ fontSize: 12 }}>
+                                                        Hệ thống giữ: <strong style={{ color: '#ff4d4f' }}>{dep.toLocaleString('vi-VN')}đ</strong> · Khách nhận lại: <strong>0đ</strong>
+                                                    </Text>
+                                                </div>
+                                            </div>
+                                        </Space>
+                                    </Radio.Group>
+
+                                    {/* Tổng kết */}
+                                    <div style={{ marginTop: 12, borderTop: '1px solid #e8e8e8', paddingTop: 10, display: 'flex', justifyContent: 'space-between' }}>
+                                        <div style={{ textAlign: 'center', flex: 1 }}>
+                                            <div style={{ fontSize: 18, fontWeight: 700, color: '#ff4d4f' }}>{retained.toLocaleString('vi-VN')}đ</div>
+                                            <Text type="secondary" style={{ fontSize: 11 }}>Giữ lại</Text>
+                                        </div>
+                                        <div style={{ width: 1, background: '#e8e8e8' }} />
+                                        <div style={{ textAlign: 'center', flex: 1 }}>
+                                            <div style={{ fontSize: 18, fontWeight: 700, color: '#1677ff' }}>{refunded.toLocaleString('vi-VN')}đ</div>
+                                            <Text type="secondary" style={{ fontSize: 11 }}>Hoàn lại khách</Text>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                    </Space>
+                )}
+            </Modal>
+
+            {/* Modal xác nhận vật tư trước khi hoàn thành booking */}
+            {matConfirmBooking && (
+                <MaterialConfirmModal
+                    open={matConfirmVisible}
+                    booking={matConfirmBooking}
+                    resources={resources}
+                    resourceTypes={resourceTypes}
+                    onConfirmComplete={handleConfirmComplete}
+                    onCancel={() => { setMatConfirmVisible(false); setMatConfirmBooking(null); }}
+                />
+            )}
+
+            {/* Modal xem hóa đơn nhanh từ bảng booking */}
+            <Modal
+                open={invoiceModalVisible}
+                onCancel={() => { setInvoiceModalVisible(false); setCurrentInvoice(null); }}
+                width={720}
+                title={
+                    currentInvoice
+                        ? <Space>
+                            <AuditOutlined style={{ color: '#1677ff' }} />
+                            <span style={{ fontWeight: 700 }}>{currentInvoice.invoiceNumber}</span>
+                            <Tag color={
+                                currentInvoice.status === 'PAID' ? 'success'
+                                    : currentInvoice.status === 'ISSUED' ? 'warning'
+                                        : currentInvoice.status === 'CANCELLED' ? 'error'
+                                            : 'default'
+                            }>
+                                {currentInvoice.status === 'DRAFT' ? 'Ước tính'
+                                    : currentInvoice.status === 'ISSUED' ? 'Chờ thanh toán'
+                                        : currentInvoice.status === 'PAID' ? 'Đã thanh toán'
+                                            : currentInvoice.status === 'CANCELLED' ? 'Đã hủy'
+                                                : currentInvoice.status}
+                            </Tag>
+                        </Space>
+                        : 'Hóa đơn'
+                }
+                styles={{ body: { padding: '16px 24px', maxHeight: '70vh', overflowY: 'auto' } }}
+                footer={[
+                    <Button key="close" onClick={() => { setInvoiceModalVisible(false); setCurrentInvoice(null); }}>
+                        Đóng
+                    </Button>,
+                    currentInvoice?.status === 'ISSUED' && (
+                        <Alert
+                            key="payHint"
+                            type="info"
+                            showIcon={false}
+                            banner
+                            message="Vào trang Hóa đơn để tạo thanh toán"
+                            style={{ flex: 1, textAlign: 'left', fontSize: 12 }}
+                        />
+                    ),
+                ].filter(Boolean)}
+            >
+                {invoiceLoading ? (
+                    <div style={{ textAlign: 'center', padding: 40 }}>Đang tải hóa đơn...</div>
+                ) : currentInvoice ? (
+                    <InvoiceView invoice={currentInvoice} />
+                ) : null}
+            </Modal>
         </div>
+    );
+}
+
+/**
+ * Component hiển thị hóa đơn rút gọn (dùng trong BookingManagement)
+ */
+function InvoiceView({ invoice }) {
+    if (!invoice) return null;
+    const lineItems = invoice.lineItems || [];
+    const fmtMoney = (v) => Number(v || 0).toLocaleString('vi-VN') + 'đ';
+    const TYPE_COLOR = {
+        SERVICE: '#1677ff', MATERIAL: '#722ed1', EXTRA: '#08979c',
+        SURCHARGE: '#fa8c16', DISCOUNT: '#f5222d', DEPOSIT: '#13c2c2', PENALTY: '#a8071a',
+    };
+    const TYPE_LABEL = {
+        SERVICE: 'Phí dịch vụ', MATERIAL: 'Vật tư (tự động)', EXTRA: 'Vật tư/DV ngoài',
+        SURCHARGE: 'Phụ phí', DISCOUNT: 'Giảm giá', DEPOSIT: 'Tiền cọc', PENALTY: 'Phí hủy',
+    };
+    return (
+        <div style={{ fontFamily: 'Arial, sans-serif' }}>
+            <Row gutter={12} style={{ marginBottom: 12 }}>
+                <Col span={12}>
+                    <div style={{ background: '#f8f9fa', borderRadius: 6, padding: '8px 12px' }}>
+                        <Text type="secondary" style={{ fontSize: 11 }}>Khách hàng</Text>
+                        <div><Text strong>{invoice.customerName}</Text></div>
+                        <div><Text style={{ fontSize: 12 }}>{invoice.customerPhone}</Text></div>
+                    </div>
+                </Col>
+                <Col span={12}>
+                    <div style={{ background: '#f8f9fa', borderRadius: 6, padding: '8px 12px' }}>
+                        <Text type="secondary" style={{ fontSize: 11 }}>Dịch vụ</Text>
+                        <div><Text strong>{invoice.resourceName}</Text></div>
+                        <div><Text style={{ fontSize: 12 }}>
+                            {invoice.startTime ? new Date(invoice.startTime).toLocaleString('vi-VN') : '-'}
+                        </Text></div>
+                    </div>
+                </Col>
+            </Row>
+            <div style={{ border: '1px solid #f0f0f0', borderRadius: 6, overflow: 'hidden' }}>
+                {lineItems.map((item, i) => {
+                    const color = TYPE_COLOR[item.itemType] || '#666';
+                    return (
+                        <div key={i} style={{
+                            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                            padding: '7px 12px', borderBottom: '1px solid #f5f5f5',
+                            background: i % 2 === 0 ? '#fafafa' : '#fff',
+                        }}>
+                            <div>
+                                <Tag color={color} style={{ fontSize: 10, marginRight: 6 }}>
+                                    {TYPE_LABEL[item.itemType] || item.itemType}
+                                </Tag>
+                                <Text style={{ fontSize: 13 }}>{item.name}</Text>
+                                {item.detail && <Text type="secondary" style={{ fontSize: 11, marginLeft: 6 }}>{item.detail}</Text>}
+                            </div>
+                            <Text strong style={{ color, fontSize: 13 }}>
+                                {item.amountText || fmtMoney(item.subtotal)}
+                            </Text>
+                        </div>
+                    );
+                })}
+                <div style={{ padding: '10px 12px', background: '#f0f5ff', display: 'flex', justifyContent: 'space-between' }}>
+                    <Text strong style={{ fontSize: 15 }}>Tổng thanh toán</Text>
+                    <Text strong style={{ fontSize: 18, color: '#52c41a' }}>{fmtMoney(invoice.totalAmount)}</Text>
+                </div>
+                {invoice.depositAmount > 0 && (
+                    <div style={{ padding: '4px 12px 8px', display: 'flex', justifyContent: 'flex-end', gap: 20, background: '#f0f5ff' }}>
+                        <Text style={{ fontSize: 12, color: '#888' }}>Đã cọc: <Text style={{ color: '#13c2c2', fontWeight: 600 }}>{fmtMoney(invoice.depositAmount)}</Text></Text>
+                        <Text style={{ fontSize: 12, color: '#888' }}>Còn lại: <Text style={{ color: '#fa8c16', fontWeight: 600 }}>{fmtMoney(invoice.remainingAmount)}</Text></Text>
+                    </div>
+                )}
+            </div>
+            {invoice.notes && (
+                <div style={{ marginTop: 8, background: '#fffbe6', padding: '6px 10px', borderRadius: 4 }}>
+                    <Text style={{ fontSize: 12, color: '#d46b08' }}>Ghi chú: {invoice.notes}</Text>
+                </div>
+            )}
+        </div>
+    );
+}
+
+// =====================================================================
+// MaterialConfirmModal – xác nhận vật tư trước khi hoàn thành booking
+// =====================================================================
+
+const API_BASE = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
+const toAssetUrl = (url) => {
+    if (!url) return null;
+    const s = String(url).trim().replace(/\\+/g, '/');
+    if (/^https?:\/\//i.test(s)) return s;
+    return `${API_BASE}${s.startsWith('/') ? '' : '/'}${s}`;
+};
+
+function MaterialConfirmModal({ open, booking, resources, resourceTypes, onConfirmComplete, onCancel }) {
+    const [linkedMaterials, setLinkedMaterials] = useState([]);   // gắn với resource type
+    const [standaloneMaterials, setStandaloneMaterials] = useState([]); // độc lập
+    const [invoice, setInvoice] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [completing, setCompleting] = useState(false);
+
+    // Trạng thái check/uncheck + qty cho từng vật tư
+    const [linkedChecked, setLinkedChecked] = useState({});    // { matId: { checked, qty } }
+    const [standaloneChecked, setStandaloneChecked] = useState({}); // { matId: { checked, qty } }
+
+    useEffect(() => {
+        if (!open || !booking) return;
+        setLoading(true);
+
+        // Tìm resource type ID từ resource
+        const resource = resources.find(r => r.id === booking.resourceId);
+        const resourceType = resourceTypes.find(rt => rt.code === resource?.type);
+
+        Promise.all([
+            // Vật tư gắn với loại tài nguyên
+            resourceType?.id
+                ? materialAPI.getByResourceType(resourceType.id).catch(() => [])
+                : Promise.resolve([]),
+            // Tất cả vật tư độc lập (không gắn resource type)
+            materialAPI.getAll().catch(() => []),
+            // Hóa đơn hiện tại
+            invoiceAPI.getByBookingId(booking.id).catch(() => null),
+        ]).then(([linked, all, inv]) => {
+            const activeLinked = (Array.isArray(linked) ? linked : []).filter(m => m.status !== 'INACTIVE');
+            const standalone = (Array.isArray(all) ? all : [])
+                .filter(m => !m.resourceTypeId && m.status !== 'INACTIVE');
+
+            setLinkedMaterials(activeLinked);
+            setStandaloneMaterials(standalone);
+            setInvoice(inv);
+
+            // Khởi tạo trạng thái: linked materials mặc định checked, standalone bỏ checked
+            const lc = {};
+            activeLinked.forEach(m => { lc[m.id] = { checked: true, qty: m.quantityPerBooking || 1 }; });
+            setLinkedChecked(lc);
+
+            const sc = {};
+            standalone.forEach(m => { sc[m.id] = { checked: false, qty: 1 }; });
+            setStandaloneChecked(sc);
+        }).finally(() => setLoading(false));
+    }, [open, booking, resources, resourceTypes]);
+
+    const handleLinkedCheck = (id, checked) =>
+        setLinkedChecked(prev => ({ ...prev, [id]: { ...prev[id], checked } }));
+
+    const handleLinkedQty = (id, qty) =>
+        setLinkedChecked(prev => ({ ...prev, [id]: { ...prev[id], qty } }));
+
+    const handleStandaloneCheck = (id, checked) =>
+        setStandaloneChecked(prev => ({ ...prev, [id]: { ...prev[id], checked } }));
+
+    const handleStandaloneQty = (id, qty) =>
+        setStandaloneChecked(prev => ({ ...prev, [id]: { ...prev[id], qty } }));
+
+    const handleConfirm = async () => {
+        setCompleting(true);
+        try {
+            // Thêm vật tư độc lập được chọn vào hóa đơn
+            const toAdd = standaloneMaterials.filter(m => standaloneChecked[m.id]?.checked);
+            for (const mat of toAdd) {
+                const qty = standaloneChecked[mat.id]?.qty || 1;
+                await invoiceAPI.addExtraItem(booking.id, {
+                    itemType: 'EXTRA',
+                    name: mat.name,
+                    quantity: qty,
+                    unit: mat.unit || 'cái',
+                    unitPrice: Number(mat.unitPrice || 0),
+                    notes: 'Vật tư xác nhận khi hoàn thành',
+                });
+            }
+            // Hoàn thành booking
+            await onConfirmComplete(booking.id);
+        } catch (e) {
+            message.error('Lỗi: ' + (e.message || ''));
+        } finally {
+            setCompleting(false);
+        }
+    };
+
+    // Tính tổng vật tư sẽ tính vào bill
+    const linkedTotal = linkedMaterials
+        .filter(m => linkedChecked[m.id]?.checked)
+        .reduce((s, m) => s + Number(m.unitPrice || 0) * (linkedChecked[m.id]?.qty || 1), 0);
+    const standaloneTotal = standaloneMaterials
+        .filter(m => standaloneChecked[m.id]?.checked)
+        .reduce((s, m) => s + Number(m.unitPrice || 0) * (standaloneChecked[m.id]?.qty || 1), 0);
+    const grandTotal = linkedTotal + standaloneTotal;
+
+    const MatRow = ({ mat, state, onCheck, onQty }) => {
+        const imgSrc = toAssetUrl(mat.imageUrl);
+        return (
+            <div style={{
+                display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0',
+                borderBottom: '1px solid #f0f0f0', opacity: state?.checked ? 1 : 0.45,
+            }}>
+                {/* Ảnh */}
+                <div style={{
+                    width: 44, height: 44, borderRadius: 6, overflow: 'hidden',
+                    background: '#f5f5f5', flexShrink: 0,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                    {imgSrc
+                        ? <img src={imgSrc} alt={mat.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        : <span style={{ fontSize: 18, color: '#ccc' }}>?</span>
+                    }
+                </div>
+                {/* Checkbox + tên */}
+                <Checkbox
+                    checked={!!state?.checked}
+                    onChange={e => onCheck(mat.id, e.target.checked)}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {mat.name}
+                    </div>
+                    <div style={{ fontSize: 11, color: '#888' }}>
+                        {Number(mat.unitPrice || 0).toLocaleString('vi-VN')}đ / {mat.unit || 'cái'}
+                        {mat.deductionMode === 'CONFIRM_REQUIRED' && (
+                            <Tag color="orange" style={{ marginLeft: 6, fontSize: 10 }}>Cần xác nhận</Tag>
+                        )}
+                        {mat.materialCategoryName && (
+                            <Tag color="blue" style={{ marginLeft: 4, fontSize: 10 }}>{mat.materialCategoryName}</Tag>
+                        )}
+                    </div>
+                </div>
+                {/* Số lượng */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <Button size="small" onClick={() => onQty(mat.id, Math.max(1, (state?.qty || 1) - 1))} disabled={!state?.checked}>−</Button>
+                    <InputNumber
+                        size="small" min={1} value={state?.qty || 1}
+                        onChange={v => onQty(mat.id, v || 1)}
+                        style={{ width: 52 }} disabled={!state?.checked}
+                    />
+                    <Button size="small" onClick={() => onQty(mat.id, (state?.qty || 1) + 1)} disabled={!state?.checked}>+</Button>
+                </div>
+                {/* Thành tiền */}
+                <div style={{ width: 90, textAlign: 'right', fontWeight: 600, color: state?.checked ? '#1677ff' : '#ccc', flexShrink: 0 }}>
+                    {state?.checked
+                        ? `+${(Number(mat.unitPrice || 0) * (state?.qty || 1)).toLocaleString('vi-VN')}đ`
+                        : '—'}
+                </div>
+            </div>
+        );
+    };
+
+    return (
+        <Modal
+            open={open}
+            onCancel={onCancel}
+            title="Xác nhận vật tư trước khi hoàn thành"
+            width={680}
+            okText="Xác nhận & Hoàn thành booking"
+            cancelText="Hủy"
+            onOk={handleConfirm}
+            confirmLoading={completing}
+            okButtonProps={{ type: 'primary' }}
+        >
+            {loading ? (
+                <div style={{ textAlign: 'center', padding: 40 }}><Spin tip="Đang tải vật tư..." /></div>
+            ) : (
+                <div>
+                    <Alert
+                        type="info" showIcon style={{ marginBottom: 16 }}
+                        message="Kiểm tra và xác nhận các vật tư đã sử dụng. Vật tư được chọn sẽ được ghi vào hóa đơn chính thức."
+                    />
+
+                    {/* Vật tư gắn với tài nguyên */}
+                    {linkedMaterials.length > 0 ? (
+                        <div style={{ marginBottom: 20 }}>
+                            <div style={{
+                                display: 'flex', alignItems: 'center', gap: 8,
+                                background: '#e6f4ff', borderRadius: 8, padding: '8px 12px', marginBottom: 10
+                            }}>
+                                <Tag color="blue" style={{ margin: 0 }}>Tài nguyên</Tag>
+                                <Typography.Text strong style={{ fontSize: 13 }}>
+                                    Vật tư đi kèm với loại tài nguyên
+                                </Typography.Text>
+                                <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 'auto' }}>
+                                    Bỏ chọn nếu khách không sử dụng
+                                </Typography.Text>
+                            </div>
+                            {linkedMaterials.map(mat => (
+                                <MatRow
+                                    key={mat.id} mat={mat}
+                                    state={linkedChecked[mat.id]}
+                                    onCheck={handleLinkedCheck}
+                                    onQty={handleLinkedQty}
+                                />
+                            ))}
+                        </div>
+                    ) : (
+                        <div style={{ color: '#aaa', fontSize: 13, marginBottom: 16 }}>
+                            Không có vật tư nào gắn với loại tài nguyên này.
+                        </div>
+                    )}
+
+                    {/* Vật tư độc lập */}
+                    {standaloneMaterials.length > 0 && (
+                        <div style={{ marginBottom: 20 }}>
+                            <div style={{
+                                display: 'flex', alignItems: 'center', gap: 8,
+                                background: '#f6ffed', borderRadius: 8, padding: '8px 12px', marginBottom: 10
+                            }}>
+                                <Tag color="green" style={{ margin: 0 }}>Độc lập</Tag>
+                                <Typography.Text strong style={{ fontSize: 13 }}>
+                                    Vật tư độc lập / bán thêm
+                                </Typography.Text>
+                                <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 'auto' }}>
+                                    Chọn những gì khách đã dùng
+                                </Typography.Text>
+                            </div>
+                            {standaloneMaterials.map(mat => (
+                                <MatRow
+                                    key={mat.id} mat={mat}
+                                    state={standaloneChecked[mat.id]}
+                                    onCheck={handleStandaloneCheck}
+                                    onQty={handleStandaloneQty}
+                                />
+                            ))}
+                        </div>
+                    )}
+
+                    {/* Tổng kết */}
+                    <Divider style={{ margin: '12px 0' }} />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+                        {linkedTotal > 0 && (
+                            <Typography.Text style={{ fontSize: 13 }}>
+                                Vật tư tài nguyên: <strong>{linkedTotal.toLocaleString('vi-VN')}đ</strong>
+                            </Typography.Text>
+                        )}
+                        {standaloneTotal > 0 && (
+                            <Typography.Text style={{ fontSize: 13 }}>
+                                Vật tư bổ sung: <strong>{standaloneTotal.toLocaleString('vi-VN')}đ</strong>
+                            </Typography.Text>
+                        )}
+                        <Typography.Text strong style={{ fontSize: 16, color: '#1677ff' }}>
+                            Tổng vật tư: {grandTotal.toLocaleString('vi-VN')}đ
+                        </Typography.Text>
+                        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                            Sẽ được cộng vào hóa đơn khi xác nhận hoàn thành
+                        </Typography.Text>
+                    </div>
+                </div>
+            )}
+        </Modal>
     );
 }
 

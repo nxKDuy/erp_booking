@@ -1,0 +1,456 @@
+package com.booking.service;
+
+import com.booking.dto.AddExtraItemRequest;
+import com.booking.entity.Booking;
+import com.booking.entity.Invoice;
+import com.booking.repository.InvoiceRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+
+/**
+ * Service quản lý vòng đời Hóa đơn (Invoice).
+ *
+ * Các trạng thái:
+ *   DRAFT   – tạo khi booking được tạo/xác nhận (ước tính chi phí)
+ *   ISSUED  – xuất chính thức khi booking hoàn thành
+ *   PAID    – đã nhận thanh toán đầy đủ
+ *   CANCELLED – booking hủy, ghi nhận cọc/hoàn tiền
+ *   VOID    – hủy không phát sinh chi phí
+ */
+@Service
+public class InvoiceService {
+
+    private static final Logger log = LoggerFactory.getLogger(InvoiceService.class);
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private final InvoiceRepository invoiceRepository;
+
+    @Autowired
+    public InvoiceService(InvoiceRepository invoiceRepository) {
+        this.invoiceRepository = invoiceRepository;
+    }
+
+    // ===================================================================
+    // Tạo mã hóa đơn
+    // ===================================================================
+
+    private String generateInvoiceNumber(Booking booking) {
+        String date = LocalDateTime.now().format(DATE_FMT);
+        String suffix = booking.getId().toString().replace("-", "").substring(0, 6).toUpperCase();
+        return "HD-" + date + "-" + suffix;
+    }
+
+    // ===================================================================
+    // Tạo các dòng line item từ booking decorator list
+    // ===================================================================
+
+    private List<Map<String, Object>> buildLineItemsFromBooking(Booking booking) {
+        List<Map<String, Object>> items = new ArrayList<>();
+
+        // Dòng 1: Phí dịch vụ cơ bản
+        Map<String, Object> svcLine = new LinkedHashMap<>();
+        svcLine.put("itemType", "SERVICE");
+        svcLine.put("name", "Phí dịch vụ đặt lịch");
+        svcLine.put("detail", buildServiceDetail(booking));
+        svcLine.put("quantity", 1);
+        svcLine.put("unit", "lần");
+        svcLine.put("unitPrice", booking.getBaseBookingFee());
+        svcLine.put("subtotal", booking.getBaseBookingFee());
+        items.add(svcLine);
+
+        // Dòng vật tư từ appliedDecorators
+        if (booking.getAppliedDecorators() != null) {
+            for (String d : booking.getAppliedDecorators()) {
+                String type = resolveDecoratorType(d);
+                Map<String, Object> line = new LinkedHashMap<>();
+                line.put("itemType", type);
+                line.put("rawDecorator", d);
+                String[] parsed = parseDecoratorLine(d);
+                line.put("name", parsed[0]);
+                line.put("detail", "");
+                line.put("quantity", 1);
+                line.put("unit", "");
+                line.put("unitPrice", BigDecimal.ZERO);
+                line.put("amountText", parsed[1]);
+                line.put("subtotal", parseAmount(parsed[1]));
+                items.add(line);
+            }
+        }
+
+        return items;
+    }
+
+    private String buildServiceDetail(Booking booking) {
+        if (booking.getStartTime() == null || booking.getEndTime() == null) return "";
+        long mins = java.time.Duration.between(booking.getStartTime(), booking.getEndTime()).toMinutes();
+        if ("HOURLY".equals(booking.getPricingStrategy())) {
+            return String.format("%.1f giờ (%d phút)", mins / 60.0, mins);
+        } else if ("DAILY".equals(booking.getPricingStrategy())) {
+            long days = Math.max(1, (long) Math.ceil(mins / 1440.0));
+            return days + " ngày";
+        }
+        return mins + " phút";
+    }
+
+    private String resolveDecoratorType(String d) {
+        if (d == null) return "SURCHARGE";
+        String lower = d.toLowerCase();
+        if (lower.contains("vật tư") || lower.contains("vat tu")) return "MATERIAL";
+        if (lower.contains("combo") || lower.contains("discount") || lower.startsWith("-")) return "DISCOUNT";
+        return "SURCHARGE";
+    }
+
+    private String[] parseDecoratorLine(String d) {
+        int idx = d.lastIndexOf(": ");
+        if (idx == -1) return new String[]{d, ""};
+        return new String[]{d.substring(0, idx).trim(), d.substring(idx + 2).trim()};
+    }
+
+    private BigDecimal parseAmount(String text) {
+        if (text == null || text.isBlank()) return BigDecimal.ZERO;
+        try {
+            String cleaned = text.replaceAll("[^\\d.\\-]", "");
+            if (cleaned.isBlank()) return BigDecimal.ZERO;
+            return new BigDecimal(cleaned);
+        } catch (Exception e) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    // ===================================================================
+    // createOrUpdateDraftInvoice – gọi ngay sau khi tạo/cập nhật booking
+    // ===================================================================
+
+    @Transactional
+    public Invoice createOrUpdateDraftInvoice(Booking booking) {
+        Optional<Invoice> existing = invoiceRepository.findByBookingId(booking.getId());
+
+        if (existing.isPresent()) {
+            Invoice inv = existing.get();
+            // Chỉ cập nhật nếu còn ở trạng thái DRAFT
+            if ("DRAFT".equals(inv.getStatus())) {
+                syncFromBooking(inv, booking);
+                Invoice saved = invoiceRepository.save(inv);
+                log.info("Cập nhật DRAFT invoice {} cho booking {}", saved.getInvoiceNumber(), booking.getId());
+                return saved;
+            }
+            return inv;
+        }
+
+        Invoice inv = Invoice.builder()
+                .invoiceNumber(generateInvoiceNumber(booking))
+                .booking(booking)
+                .status("DRAFT")
+                .build();
+        syncFromBooking(inv, booking);
+        Invoice saved = invoiceRepository.save(inv);
+        log.info("Tạo DRAFT invoice {} cho booking {}", saved.getInvoiceNumber(), booking.getId());
+        return saved;
+    }
+
+    private void syncFromBooking(Invoice inv, Booking booking) {
+        inv.setCustomerName(booking.getCustomerName());
+        inv.setCustomerEmail(booking.getCustomerEmail());
+        inv.setCustomerPhone(booking.getCustomerPhone());
+        inv.setResourceName(booking.getResourceName());
+        inv.setPricingStrategy(booking.getPricingStrategy());
+        inv.setStartTime(booking.getStartTime());
+        inv.setEndTime(booking.getEndTime());
+        inv.setBaseBookingFee(booking.getBaseBookingFee());
+        inv.setMaterialFee(booking.getMaterialFee());
+
+        // Giữ nguyên extraFee (vật tư ngoài đã thêm thủ công)
+        BigDecimal extra = inv.getExtraFee() != null ? inv.getExtraFee() : BigDecimal.ZERO;
+
+        BigDecimal sub = booking.getBaseBookingFee()
+                .add(booking.getMaterialFee())
+                .add(extra);
+        inv.setSubtotal(sub);
+        inv.setTotalAmount(booking.getTotalPrice() != null ? booking.getTotalPrice().add(extra) : sub);
+
+        // Cọc: ưu tiên paidAmount (đã thực thu qua cổng), fallback sang depositAmount (thỏa thuận khi đặt lịch)
+        BigDecimal paid    = booking.getPaidAmount()    != null ? booking.getPaidAmount()    : BigDecimal.ZERO;
+        BigDecimal agreedDeposit = booking.getDepositAmount() != null ? booking.getDepositAmount() : BigDecimal.ZERO;
+        BigDecimal effectiveDeposit = paid.compareTo(BigDecimal.ZERO) > 0 ? paid : agreedDeposit;
+        inv.setDepositAmount(effectiveDeposit);
+        inv.setRemainingAmount(inv.getTotalAmount().subtract(effectiveDeposit).max(BigDecimal.ZERO));
+
+        // Merge line items: giữ EXTRA items đã thêm, rebuild phần còn lại
+        List<Map<String, Object>> existingExtras = new ArrayList<>();
+        if (inv.getLineItems() != null) {
+            for (Map<String, Object> item : inv.getLineItems()) {
+                if ("EXTRA".equals(item.get("itemType"))) {
+                    existingExtras.add(item);
+                }
+            }
+        }
+        List<Map<String, Object>> freshLines = buildLineItemsFromBooking(booking);
+        freshLines.addAll(existingExtras);
+        inv.setLineItems(freshLines);
+    }
+
+    // ===================================================================
+    // issueInvoice – gọi khi booking COMPLETED
+    // ===================================================================
+
+    @Transactional
+    public Invoice issueInvoice(Booking booking) {
+        Invoice inv = invoiceRepository.findByBookingId(booking.getId())
+                .orElseGet(() -> {
+                    Invoice newInv = Invoice.builder()
+                            .invoiceNumber(generateInvoiceNumber(booking))
+                            .booking(booking)
+                            .status("DRAFT")
+                            .build();
+                    return newInv;
+                });
+
+        syncFromBooking(inv, booking);
+        inv.setStatus("ISSUED");
+        inv.setIssuedAt(LocalDateTime.now());
+
+        Invoice saved = invoiceRepository.save(inv);
+        log.info("Xuất hóa đơn {} (ISSUED) cho booking {}", saved.getInvoiceNumber(), booking.getId());
+        return saved;
+    }
+
+    // ===================================================================
+    // markPaid – gọi khi nhận tiền thành công
+    // ===================================================================
+
+    @Transactional
+    public Invoice markPaid(UUID bookingId) {
+        Invoice inv = invoiceRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hóa đơn cho booking: " + bookingId));
+        inv.setStatus("PAID");
+        inv.setPaidAt(LocalDateTime.now());
+        inv.setRemainingAmount(BigDecimal.ZERO);
+        Invoice saved = invoiceRepository.save(inv);
+        log.info("Hóa đơn {} đã thanh toán (PAID)", saved.getInvoiceNumber());
+        return saved;
+    }
+
+    /**
+     * Thanh toán tiền mặt – ghi nhận trực tiếp, không qua cổng thanh toán.
+     *
+     * @param bookingId    ID booking
+     * @param paidAmount   Số tiền nhận được (null = toàn bộ)
+     * @param notes        Ghi chú (tùy chọn)
+     */
+    @Transactional
+    public Invoice markPaidCash(UUID bookingId, BigDecimal paidAmount, String notes) {
+        Invoice inv = invoiceRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hóa đơn cho booking: " + bookingId));
+
+        if ("PAID".equals(inv.getStatus())) {
+            throw new RuntimeException("Hóa đơn này đã được thanh toán trước đó");
+        }
+
+        // Nếu không truyền số tiền → thanh toán toàn phần
+        BigDecimal totalAmt = inv.getTotalAmount() != null ? inv.getTotalAmount() : BigDecimal.ZERO;
+        BigDecimal actualPaid = (paidAmount != null && paidAmount.compareTo(BigDecimal.ZERO) > 0)
+                ? paidAmount : totalAmt;
+
+        // Ghi dòng thanh toán tiền mặt vào line items
+        Map<String, Object> cashLine = new LinkedHashMap<>();
+        cashLine.put("type", "PAYMENT");
+        cashLine.put("name", "Thanh toán tiền mặt");
+        cashLine.put("amount", actualPaid);
+        cashLine.put("paidAt", LocalDateTime.now().toString());
+        cashLine.put("method", "CASH");
+        if (notes != null && !notes.isBlank()) cashLine.put("notes", notes);
+        if (inv.getLineItems() == null) inv.setLineItems(new ArrayList<>());
+        inv.getLineItems().add(cashLine);
+
+        inv.setStatus("PAID");
+        inv.setPaidAt(LocalDateTime.now());
+        inv.setDepositAmount(actualPaid);
+        inv.setRemainingAmount(totalAmt.subtract(actualPaid).max(BigDecimal.ZERO));
+        if (notes != null && !notes.isBlank()) inv.setNotes(notes);
+
+        Invoice saved = invoiceRepository.save(inv);
+        log.info("Hóa đơn {} thanh toán tiền mặt: {}đ", saved.getInvoiceNumber(), actualPaid);
+        return saved;
+    }
+
+    // ===================================================================
+    // cancelInvoice – gọi khi booking CANCELLED
+    // ===================================================================
+
+    @Transactional
+    public Invoice cancelInvoice(Booking booking, BigDecimal retainAmount, String reason) {
+        Invoice inv = invoiceRepository.findByBookingId(booking.getId())
+                .orElseGet(() -> {
+                    Invoice newInv = Invoice.builder()
+                            .invoiceNumber(generateInvoiceNumber(booking))
+                            .booking(booking)
+                            .status("DRAFT")
+                            .build();
+                    syncFromBooking(newInv, booking);
+                    return newInv;
+                });
+
+        // Ưu tiên tiền đã thực thu qua cổng, fallback cọc thỏa thuận khi đặt
+        BigDecimal paidViaGateway = booking.getPaidAmount() != null ? booking.getPaidAmount() : BigDecimal.ZERO;
+        BigDecimal agreedDeposit  = booking.getDepositAmount() != null ? booking.getDepositAmount() : BigDecimal.ZERO;
+        BigDecimal deposit = paidViaGateway.compareTo(BigDecimal.ZERO) > 0 ? paidViaGateway : agreedDeposit;
+        BigDecimal retain = retainAmount != null ? retainAmount : BigDecimal.ZERO;
+        // Nếu deposit = 0 nhưng retain > 0 (người dùng nhập override khi hủy),
+        // dùng retain làm deposit để ghi nhận đúng tiền thực thu vào invoice
+        if (deposit.compareTo(BigDecimal.ZERO) == 0 && retain.compareTo(BigDecimal.ZERO) > 0) {
+            deposit = retain;
+        }
+        BigDecimal refund = deposit.subtract(retain).max(BigDecimal.ZERO);
+
+        inv.setStatus(deposit.compareTo(BigDecimal.ZERO) > 0 ? "CANCELLED" : "VOID");
+        inv.setCancelledAt(LocalDateTime.now());
+        inv.setDepositAmount(deposit);
+        inv.setRefundAmount(refund);
+        inv.setRemainingAmount(BigDecimal.ZERO);
+
+        String noteText = "Hủy booking";
+        if (reason != null && !reason.isBlank()) noteText += ": " + reason;
+        if (deposit.compareTo(BigDecimal.ZERO) > 0) {
+            noteText += String.format(". Đã nhận cọc: %sđ, Giữ lại: %sđ, Hoàn lại: %sđ",
+                    deposit.toPlainString(), retain.toPlainString(), refund.toPlainString());
+        }
+        inv.setNotes((inv.getNotes() != null ? inv.getNotes() + "\n" : "") + noteText);
+
+        // Thêm dòng ghi nhận cọc/hoàn tiền vào lineItems
+        if (deposit.compareTo(BigDecimal.ZERO) > 0) {
+            Map<String, Object> depositLine = new LinkedHashMap<>();
+            depositLine.put("itemType", "DEPOSIT");
+            depositLine.put("name", "Tiền cọc đã nhận");
+            depositLine.put("detail", "");
+            depositLine.put("quantity", 1);
+            depositLine.put("unit", "");
+            depositLine.put("unitPrice", deposit);
+            depositLine.put("subtotal", deposit.negate());
+            depositLine.put("amountText", "-" + deposit.toPlainString() + "đ");
+            List<Map<String, Object>> lines = new ArrayList<>(inv.getLineItems());
+            lines.add(depositLine);
+
+            if (retain.compareTo(BigDecimal.ZERO) > 0) {
+                Map<String, Object> retainLine = new LinkedHashMap<>();
+                retainLine.put("itemType", "PENALTY");
+                retainLine.put("name", "Phí hủy (giữ lại)");
+                retainLine.put("detail", reason != null ? reason : "");
+                retainLine.put("quantity", 1);
+                retainLine.put("unit", "");
+                retainLine.put("unitPrice", retain);
+                retainLine.put("subtotal", retain);
+                retainLine.put("amountText", "+" + retain.toPlainString() + "đ");
+                lines.add(retainLine);
+            }
+            inv.setLineItems(lines);
+        }
+
+        Invoice saved = invoiceRepository.save(inv);
+        log.info("Hóa đơn {} đã hủy ({}), hoàn: {}đ", saved.getInvoiceNumber(), saved.getStatus(), refund);
+        return saved;
+    }
+
+    // ===================================================================
+    // addExtraItem – thêm vật tư ngoài vào hóa đơn đang diễn ra
+    // ===================================================================
+
+    @Transactional
+    public Invoice addExtraItem(UUID bookingId, AddExtraItemRequest req) {
+        Invoice inv = invoiceRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hóa đơn cho booking: " + bookingId));
+
+        if ("PAID".equals(inv.getStatus()) || "VOID".equals(inv.getStatus())) {
+            throw new RuntimeException("Không thể chỉnh sửa hóa đơn ở trạng thái: " + inv.getStatus());
+        }
+
+        BigDecimal qty = req.getQuantity() != null ? req.getQuantity() : BigDecimal.ONE;
+        BigDecimal unitPrice = req.getUnitPrice() != null ? req.getUnitPrice() : BigDecimal.ZERO;
+        BigDecimal subtotal = unitPrice.multiply(qty);
+
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("itemType", req.getItemType() != null ? req.getItemType() : "EXTRA");
+        item.put("name", req.getName());
+        item.put("detail", req.getNotes() != null ? req.getNotes() : "");
+        item.put("quantity", qty);
+        item.put("unit", req.getUnit() != null ? req.getUnit() : "cái");
+        item.put("unitPrice", unitPrice);
+        item.put("subtotal", subtotal);
+        item.put("amountText", "+" + subtotal.toPlainString() + "đ");
+        item.put("addedAt", LocalDateTime.now().toString());
+
+        List<Map<String, Object>> lines = new ArrayList<>(inv.getLineItems());
+        lines.add(item);
+        inv.setLineItems(lines);
+
+        // Cập nhật extraFee và tổng
+        BigDecimal newExtra = inv.getExtraFee().add(subtotal);
+        inv.setExtraFee(newExtra);
+        BigDecimal newTotal = inv.getTotalAmount().add(subtotal);
+        inv.setTotalAmount(newTotal);
+        inv.setRemainingAmount(newTotal.subtract(inv.getDepositAmount()).max(BigDecimal.ZERO));
+
+        Invoice saved = invoiceRepository.save(inv);
+        log.info("Thêm item '{}' vào hóa đơn {}: +{}đ", req.getName(), saved.getInvoiceNumber(), subtotal);
+        return saved;
+    }
+
+    // ===================================================================
+    // removeExtraItem – xóa dòng vật tư ngoài
+    // ===================================================================
+
+    @Transactional
+    public Invoice removeExtraItem(UUID bookingId, int lineIndex) {
+        Invoice inv = invoiceRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hóa đơn"));
+
+        if ("PAID".equals(inv.getStatus()) || "VOID".equals(inv.getStatus())) {
+            throw new RuntimeException("Không thể chỉnh sửa hóa đơn ở trạng thái: " + inv.getStatus());
+        }
+
+        List<Map<String, Object>> lines = new ArrayList<>(inv.getLineItems());
+        if (lineIndex < 0 || lineIndex >= lines.size()) {
+            throw new RuntimeException("Chỉ số dòng không hợp lệ: " + lineIndex);
+        }
+
+        Map<String, Object> removed = lines.get(lineIndex);
+        if (!"EXTRA".equals(removed.get("itemType"))) {
+            throw new RuntimeException("Chỉ có thể xóa dòng vật tư ngoài (EXTRA)");
+        }
+
+        BigDecimal subtotal = removed.get("subtotal") instanceof BigDecimal
+                ? (BigDecimal) removed.get("subtotal")
+                : new BigDecimal(removed.get("subtotal").toString());
+
+        lines.remove(lineIndex);
+        inv.setLineItems(lines);
+        inv.setExtraFee(inv.getExtraFee().subtract(subtotal).max(BigDecimal.ZERO));
+        inv.setTotalAmount(inv.getTotalAmount().subtract(subtotal).max(BigDecimal.ZERO));
+        inv.setRemainingAmount(inv.getTotalAmount().subtract(inv.getDepositAmount()).max(BigDecimal.ZERO));
+
+        return invoiceRepository.save(inv);
+    }
+
+    // ===================================================================
+    // Query methods
+    // ===================================================================
+
+    public List<Invoice> getAllInvoices() {
+        return invoiceRepository.findAllByOrderByCreatedAtDesc();
+    }
+
+    public Optional<Invoice> getByBookingId(UUID bookingId) {
+        return invoiceRepository.findByBookingId(bookingId);
+    }
+
+    public Optional<Invoice> getById(UUID id) {
+        return invoiceRepository.findById(id);
+    }
+}

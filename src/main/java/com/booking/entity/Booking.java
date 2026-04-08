@@ -64,7 +64,20 @@ public class Booking {
     private LocalDateTime endTime;
 
     /**
+     * Phí đặt lịch cơ bản (chỉ từ PricingStrategy, chưa tính vật tư + phụ phí)
+     */
+    @Column(name = "base_booking_fee", precision = 19, scale = 2)
+    private BigDecimal baseBookingFee = BigDecimal.ZERO;
+
+    /**
+     * Tổng chi phí vật tư tiêu hao gắn với booking
+     */
+    @Column(name = "material_fee", precision = 19, scale = 2)
+    private BigDecimal materialFee = BigDecimal.ZERO;
+
+    /**
      * Tổng giá tiền sau khi áp dụng các chiến lược tính giá và decorator
+     * = baseBookingFee + materialFee + surcharges (decorators) - discounts (combo)
      */
     @Column(name = "total_price", nullable = false, precision = 19, scale = 2)
     private BigDecimal totalPrice;
@@ -139,6 +152,13 @@ public class Booking {
      */
     @Column(name = "deposit_percent")
     private Integer depositPercent;
+
+    /**
+     * Số tiền cọc yêu cầu khi tạo đặt lịch (thỏa thuận ban đầu).
+     * Khác paidAmount (tiền thực nhận qua cổng thanh toán).
+     */
+    @Column(name = "deposit_amount", precision = 19, scale = 2)
+    private BigDecimal depositAmount = BigDecimal.ZERO;
 
     /**
      * Số tiền cần thanh toán cho đợt hiện tại
@@ -305,6 +325,22 @@ public class Booking {
         this.endTime = endTime;
     }
 
+    public BigDecimal getBaseBookingFee() {
+        return baseBookingFee != null ? baseBookingFee : BigDecimal.ZERO;
+    }
+
+    public void setBaseBookingFee(BigDecimal baseBookingFee) {
+        this.baseBookingFee = baseBookingFee;
+    }
+
+    public BigDecimal getMaterialFee() {
+        return materialFee != null ? materialFee : BigDecimal.ZERO;
+    }
+
+    public void setMaterialFee(BigDecimal materialFee) {
+        this.materialFee = materialFee;
+    }
+
     public BigDecimal getTotalPrice() {
         return totalPrice;
     }
@@ -399,6 +435,14 @@ public class Booking {
 
     public void setDepositPercent(Integer depositPercent) {
         this.depositPercent = depositPercent;
+    }
+
+    public BigDecimal getDepositAmount() {
+        return depositAmount != null ? depositAmount : BigDecimal.ZERO;
+    }
+
+    public void setDepositAmount(BigDecimal depositAmount) {
+        this.depositAmount = depositAmount != null ? depositAmount : BigDecimal.ZERO;
     }
 
     public BigDecimal getPaymentAmount() {
@@ -588,6 +632,16 @@ public class Booking {
         public BookingBuilder priceAndStrategy(BigDecimal totalPrice, String pricingStrategy) {
             this.booking.setTotalPrice(totalPrice);
             this.booking.setPricingStrategy(pricingStrategy);
+            return this;
+        }
+
+        public BookingBuilder baseBookingFee(BigDecimal baseBookingFee) {
+            this.booking.setBaseBookingFee(baseBookingFee);
+            return this;
+        }
+
+        public BookingBuilder materialFee(BigDecimal materialFee) {
+            this.booking.setMaterialFee(materialFee);
             return this;
         }
 

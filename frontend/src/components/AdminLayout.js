@@ -15,6 +15,8 @@ import {
     PercentageOutlined,
     InboxOutlined,
     PushpinOutlined,
+    ThunderboltOutlined,
+    AuditOutlined,
 } from '@ant-design/icons';
 
 // Import Services
@@ -28,6 +30,8 @@ import ComboManagement from './pages/ComboManagement';
 import SystemLogs from './pages/SystemLogs';
 import UserSettings from './pages/UserSettings';
 import ResourceTypeManagement from './pages/ResourceTypeManagement';
+import ResourceTimeline from './pages/ResourceTimeline';
+import BillManagement from './pages/BillManagement';
 import DecoratorManagement from './pages/DecoratorManagement';
 import MaterialManagement from './pages/MaterialManagement';
 import AdminAccountManagement from './pages/AdminAccountManagement';
@@ -138,9 +142,19 @@ const AdminLayout = () => {
             label: 'Đặt lịch',
         },
         {
+            key: 'bills',
+            icon: <AuditOutlined />,
+            label: 'Hóa đơn',
+        },
+        {
             key: 'resources',
             icon: <AppstoreOutlined />,
             label: 'Tài nguyên',
+        },
+        {
+            key: 'resource-timeline',
+            icon: <ThunderboltOutlined />,
+            label: 'Lịch tài nguyên',
         },
         {
             key: 'resource-types',
@@ -199,9 +213,19 @@ const AdminLayout = () => {
             label: 'Đặt lịch',
         },
         {
+            key: 'bills',
+            icon: <AuditOutlined />,
+            label: 'Hóa đơn',
+        },
+        {
             key: 'resources',
             icon: <AppstoreOutlined />,
             label: 'Tài nguyên',
+        },
+        {
+            key: 'resource-timeline',
+            icon: <ThunderboltOutlined />,
+            label: 'Lịch tài nguyên',
         },
         {
             key: 'combos',
@@ -269,7 +293,7 @@ const AdminLayout = () => {
     // Render nội dung trang theo menu được chọn
     const renderContent = () => {
         const forbiddenForStaff = ['resource-types', 'decorators', 'workforce', 'logs'];
-        const forbiddenForUser = ['resources', 'resource-types', 'combos', 'decorators', 'materials', 'workforce', 'logs'];
+        const forbiddenForUser = ['resources', 'resource-types', 'combos', 'decorators', 'materials', 'workforce', 'logs', 'bills'];
 
         const blockedForCurrentRole = isAdmin
             ? false
@@ -284,8 +308,12 @@ const AdminLayout = () => {
                 return <Dashboard onNavigate={setCurrentPage} />;
             case 'resources':
                 return <ResourceManagement />;
+            case 'resource-timeline':
+                return <ResourceTimeline />;
             case 'bookings':
                 return <BookingManagement />;
+            case 'bills':
+                return <BillManagement />;
             case 'combos':
                 return <ComboManagement />;
             case 'decorators':

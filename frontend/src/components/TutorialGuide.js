@@ -51,14 +51,14 @@ const TutorialGuide = ({ visible, onComplete }) => {
                     <Row gutter={[12, 12]}>
                         <Col span={12}>
                             <Card size="small" style={{ textAlign: 'center', background: '#f0f5ff' }}>
-                                <Text strong>📊 Thống kê tổng hợp</Text>
+                                <Text strong>Thống kê tổng hợp</Text>
                                 <br />
                                 <Text type="secondary">Số lượng đặt lịch, doanh thu</Text>
                             </Card>
                         </Col>
                         <Col span={12}>
                             <Card size="small" style={{ textAlign: 'center', background: '#f0f5ff' }}>
-                                <Text strong>📋 Hoạt động gần đây</Text>
+                                <Text strong>Hoạt động gần đây</Text>
                                 <br />
                                 <Text type="secondary">Các đặt lịch mới nhất</Text>
                             </Card>
@@ -104,14 +104,13 @@ const TutorialGuide = ({ visible, onComplete }) => {
                     </Paragraph>
                     <Row gutter={[8, 8]}>
                         {[
-                            { icon: '⚽', name: 'Sân bóng', desc: 'Tính theo giờ' },
-                            { icon: '🏨', name: 'Khách sạn', desc: 'Tính theo ngày' },
-                            { icon: '💆', name: 'Spa', desc: 'Tính theo giờ' },
-                            { icon: '🏥', name: 'Phòng khám', desc: 'Tính theo giờ' },
+                            { name: 'Sân bóng', desc: 'Tính theo giờ' },
+                            { name: 'Khách sạn', desc: 'Tính theo ngày' },
+                            { name: 'Spa', desc: 'Tính theo giờ' },
+                            { name: 'Phòng khám', desc: 'Tính theo giờ' },
                         ].map((item, i) => (
                             <Col span={12} key={i}>
                                 <Card size="small" style={{ textAlign: 'center' }}>
-                                    <div style={{ fontSize: 24 }}>{item.icon}</div>
                                     <Text strong>{item.name}</Text>
                                     <br />
                                     <Text type="secondary" style={{ fontSize: 12 }}>{item.desc}</Text>
@@ -132,7 +131,7 @@ const TutorialGuide = ({ visible, onComplete }) => {
                         Tiết kiệm hơn với các gói combo kết hợp nhiều dịch vụ:
                     </Paragraph>
                     <Card size="small" style={{ background: '#fff0f6', border: '1px solid #ffadd2' }}>
-                        <Text strong>📦 Ví dụ: Gói Sự kiện Công ty</Text>
+                        <Text strong>Ví dụ: Gói Sự kiện Công ty</Text>
                         <br />
                         <Text type="secondary">
                             Phòng họp + Máy chiếu + Nước uống + Wifi — Giảm 5%
@@ -154,9 +153,9 @@ const TutorialGuide = ({ visible, onComplete }) => {
                         Quản lý thông tin cá nhân trong phần Cài đặt:
                     </Paragraph>
                     <div style={{ padding: '0 16px' }}>
-                        <Paragraph>✏️ Cập nhật họ tên, email, số điện thoại</Paragraph>
-                        <Paragraph>🔒 Thay đổi mật khẩu</Paragraph>
-                        <Paragraph>📜 Xem lịch sử đặt lịch</Paragraph>
+                        <Paragraph>Cập nhật họ tên, email, số điện thoại</Paragraph>
+                        <Paragraph>Thay đổi mật khẩu</Paragraph>
+                        <Paragraph>Xem lịch sử đặt lịch</Paragraph>
                     </div>
                 </Space>
             ),
@@ -168,7 +167,7 @@ const TutorialGuide = ({ visible, onComplete }) => {
             content: (
                 <Space direction="vertical" size="middle" style={{ width: '100%', textAlign: 'center' }}>
                     <Paragraph style={{ fontSize: 16 }}>
-                        🎉 Bạn đã nắm được các chức năng cơ bản của hệ thống.
+                        Bạn đã nắm được các chức năng cơ bản của hệ thống.
                     </Paragraph>
                     <Paragraph style={{ fontSize: 15 }}>
                         Hãy bắt đầu trải nghiệm bằng cách đặt lịch đầu tiên ngay nhé!

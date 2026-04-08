@@ -16,8 +16,8 @@ import java.time.LocalDateTime;
  * - Phòng họp
  * - Cho thuê thiết bị theo giờ
  * 
- * Công thức: Tổng giá = Giá cơ bản × Số giờ
- * (Làm tròn lên nếu có phần lẻ, VD: 2.5 giờ = 3 giờ)
+ * Công thức: Tổng giá = Giá cơ bản × Số giờ (tính chính xác theo phút)
+ * VD: 61 phút = 1.0167 giờ → 100.000 × 1.0167 = 101.667đ
  * 
  * @author Dynamic Booking Team
  * @version 1.0
@@ -61,18 +61,16 @@ public class HourlyStrategy implements PricingStrategy {
         Duration duration = Duration.between(startTime, endTime);
         long totalMinutes = duration.toMinutes();
 
-        // Bước 3: Chuyển đổi sang giờ và làm tròn LÊN
-        // VD: 90 phút = 1.5 giờ -> làm tròn lên = 2 giờ
+        // Bước 3: Chuyển đổi sang giờ chính xác (không làm tròn lên cả giờ)
+        // VD: 61 phút = 1.0167 giờ, 90 phút = 1.5 giờ
+        // Dùng HALF_UP để tránh sai số nhỏ khi chia
         BigDecimal hours = BigDecimal.valueOf(totalMinutes)
-                .divide(BigDecimal.valueOf(60), 2, RoundingMode.CEILING);
+                .divide(BigDecimal.valueOf(60), 4, RoundingMode.HALF_UP);
 
-        // Làm tròn lên đến số giờ nguyên
-        hours = hours.setScale(0, RoundingMode.CEILING);
-
-        // Bước 4: Tính tổng giá = Giá cơ bản × Số giờ
+        // Bước 4: Tính tổng giá = Giá cơ bản × Số giờ (làm tròn đến đơn vị đồng)
         BigDecimal totalPrice = resource.getBasePrice()
                 .multiply(hours)
-                .setScale(2, RoundingMode.HALF_UP); // Làm tròn đến 2 chữ số thập phân
+                .setScale(0, RoundingMode.HALF_UP);
 
         return totalPrice;
     }

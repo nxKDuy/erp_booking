@@ -79,8 +79,7 @@ public class BookingController {
 
     /**
      * POST /api/bookings - Tạo booking mới
-     * 
-     * Tự động áp dụng: VAT 10% + Service Fee 5%
+     * Phụ phí chỉ được áp dụng nếu frontend gửi danh sách decorators không rỗng.
      */
     @PostMapping
     public ResponseEntity<?> createBooking(@RequestBody BookingRequest request) {
@@ -128,19 +127,25 @@ public class BookingController {
 
     /**
      * PUT /api/bookings/{id}/cancel - Hủy booking
+     * Body (optional): { "reason": "...", "retainDeposit": 50000 }
      */
     @PutMapping("/{id}/cancel")
-    public ResponseEntity<Booking> cancelBooking(
+    public ResponseEntity<?> cancelBooking(
             @PathVariable String id,
-            @RequestParam(value = "reason", required = false) String reason) {
+            @RequestBody(required = false) java.util.Map<String, Object> body) {
         try {
             UUID uuid = UUID.fromString(id);
-            Booking booking = bookingCommandExecutor.execute("CANCEL", uuid, reason);
+            String reason = body != null && body.get("reason") != null ? body.get("reason").toString() : null;
+            java.math.BigDecimal retainDeposit = null;
+            if (body != null && body.get("retainDeposit") != null) {
+                retainDeposit = new java.math.BigDecimal(body.get("retainDeposit").toString());
+            }
+            Booking booking = bookingService.cancelBookingWithDeposit(uuid, reason, retainDeposit);
             return ResponseEntity.ok(booking);
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.badRequest().body(java.util.Map.of("message", e.getMessage()));
         } catch (RuntimeException e) {
-            return ResponseEntity.notFound().build();
+            return ResponseEntity.badRequest().body(java.util.Map.of("message", e.getMessage()));
         }
     }
 

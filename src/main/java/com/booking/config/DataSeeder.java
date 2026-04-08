@@ -38,6 +38,17 @@ public class DataSeeder {
                 return args -> {
                         System.out.println("=== KHOI TAO DU LIEU CO BAN ===");
 
+                        // === MIGRATION: đảm bảo các cột mới tồn tại ===
+                        try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
+                                // Thêm deposit_amount vào bookings nếu chưa có
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS deposit_amount NUMERIC(19,2) DEFAULT 0");
+                                // Thêm payment_mode vào bookings nếu chưa có
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50)");
+                                System.out.println("Migration: đảm bảo cột deposit_amount và payment_mode trong bookings");
+                        } catch (Exception e) {
+                                System.out.println("Migration warning: " + e.getMessage());
+                        }
+
                         // === DỌN DẸP DỮ LIỆU CŨ (owner_id IS NULL từ phiên bản cũ) ===
                         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
                                 // Drop old unique constraint on resource_types.code

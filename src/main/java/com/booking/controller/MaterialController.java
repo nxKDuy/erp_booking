@@ -42,10 +42,14 @@ public class MaterialController {
     // ===================================================================
 
     /**
-     * GET /api/materials - Lấy tất cả vật tư
+     * GET /api/materials - Lấy tất cả vật tư (có thể lọc theo categoryId)
      */
     @GetMapping
-    public ResponseEntity<List<Material>> getAllMaterials() {
+    public ResponseEntity<List<Material>> getAllMaterials(
+            @RequestParam(value = "categoryId", required = false) String categoryId) {
+        if (categoryId != null && !categoryId.isBlank()) {
+            return ResponseEntity.ok(materialService.getMaterialsByCategory(UUID.fromString(categoryId)));
+        }
         return ResponseEntity.ok(materialService.getAllMaterials());
     }
 
@@ -94,43 +98,22 @@ public class MaterialController {
     }
 
     /**
-     * POST /api/materials - Tạo vật tư mới
-     *
-     * Body: { name, unit, quantityPerBooking, stockQuantity, unitPrice,
-     * deductionMode, resourceTypeId }
+     * POST /api/materials - Tạo vật tư mới.
+     * resourceTypeId là tùy chọn: nếu bỏ trống, vật tư là "độc lập" (không gắn với loại tài nguyên nào).
      */
     @PostMapping
     public ResponseEntity<?> createMaterial(@RequestBody Map<String, Object> body) {
         try {
+            Material material = buildMaterialFromBody(body);
+
             String resourceTypeId = (String) body.get("resourceTypeId");
-            if (resourceTypeId == null || resourceTypeId.isEmpty()) {
-                return ResponseEntity.badRequest().body(error("resourceTypeId là bắt buộc"));
-            }
+            UUID rtId = (resourceTypeId != null && !resourceTypeId.isBlank())
+                    ? UUID.fromString(resourceTypeId) : null;
 
-            Material material = new Material();
-            material.setName((String) body.get("name"));
-            material.setUnit((String) body.get("unit"));
+            String catId = (String) body.get("materialCategoryId");
+            UUID categoryId = (catId != null && !catId.isBlank()) ? UUID.fromString(catId) : null;
 
-            if (body.get("quantityPerBooking") != null) {
-                material.setQuantityPerBooking(((Number) body.get("quantityPerBooking")).intValue());
-            }
-            if (body.get("stockQuantity") != null) {
-                material.setStockQuantity(((Number) body.get("stockQuantity")).intValue());
-            }
-            if (body.get("unitPrice") != null) {
-                material.setUnitPrice(new java.math.BigDecimal(body.get("unitPrice").toString()));
-            }
-            if (body.get("imageUrl") != null) {
-                material.setImageUrl((String) body.get("imageUrl"));
-            }
-            if (body.get("deductionMode") != null) {
-                material.setDeductionMode((String) body.get("deductionMode"));
-            }
-            if (body.get("status") != null) {
-                material.setStatus((String) body.get("status"));
-            }
-
-            Material saved = materialService.createMaterial(material, UUID.fromString(resourceTypeId));
+            Material saved = materialService.createMaterial(material, rtId, categoryId);
             return ResponseEntity.status(HttpStatus.CREATED).body(saved);
         } catch (Exception e) {
             logger.error("Lỗi tạo vật tư: {}", e.getMessage(), e);
@@ -145,32 +128,16 @@ public class MaterialController {
     public ResponseEntity<?> updateMaterial(@PathVariable String id, @RequestBody Map<String, Object> body) {
         try {
             UUID uuid = UUID.fromString(id);
+            Material materialData = buildMaterialFromBody(body);
 
-            Material materialData = new Material();
-            if (body.get("name") != null)
-                materialData.setName((String) body.get("name"));
-            if (body.get("unit") != null)
-                materialData.setUnit((String) body.get("unit"));
-            if (body.get("quantityPerBooking") != null) {
-                materialData.setQuantityPerBooking(((Number) body.get("quantityPerBooking")).intValue());
-            }
-            if (body.get("stockQuantity") != null) {
-                materialData.setStockQuantity(((Number) body.get("stockQuantity")).intValue());
-            }
-            if (body.get("unitPrice") != null) {
-                materialData.setUnitPrice(new java.math.BigDecimal(body.get("unitPrice").toString()));
-            }
-            if (body.get("imageUrl") != null) {
-                materialData.setImageUrl((String) body.get("imageUrl"));
-            }
-            if (body.get("deductionMode") != null) {
-                materialData.setDeductionMode((String) body.get("deductionMode"));
-            }
-            if (body.get("status") != null) {
-                materialData.setStatus((String) body.get("status"));
-            }
+            String resourceTypeId = (String) body.get("resourceTypeId");
+            UUID rtId = (resourceTypeId != null && !resourceTypeId.isBlank())
+                    ? UUID.fromString(resourceTypeId) : null;
 
-            Material updated = materialService.updateMaterial(uuid, materialData);
+            String catId = (String) body.get("materialCategoryId");
+            UUID categoryId = (catId != null && !catId.isBlank()) ? UUID.fromString(catId) : null;
+
+            Material updated = materialService.updateMaterial(uuid, materialData, rtId, categoryId);
             return ResponseEntity.ok(updated);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(error("ID không hợp lệ"));
@@ -275,6 +242,23 @@ public class MaterialController {
     // ===================================================================
 
     private record ErrorResponse(String message) {
+    }
+
+    /** Chuyển request body thành đối tượng Material (không bao gồm quan hệ resourceType/category) */
+    private Material buildMaterialFromBody(Map<String, Object> body) {
+        Material m = new Material();
+        if (body.get("name") != null) m.setName((String) body.get("name"));
+        if (body.get("unit") != null) m.setUnit((String) body.get("unit"));
+        if (body.get("quantityPerBooking") != null)
+            m.setQuantityPerBooking(((Number) body.get("quantityPerBooking")).intValue());
+        if (body.get("stockQuantity") != null)
+            m.setStockQuantity(((Number) body.get("stockQuantity")).intValue());
+        if (body.get("unitPrice") != null)
+            m.setUnitPrice(new java.math.BigDecimal(body.get("unitPrice").toString()));
+        if (body.get("imageUrl") != null) m.setImageUrl((String) body.get("imageUrl"));
+        if (body.get("deductionMode") != null) m.setDeductionMode((String) body.get("deductionMode"));
+        if (body.get("status") != null) m.setStatus((String) body.get("status"));
+        return m;
     }
 
     private ErrorResponse error(String message) {

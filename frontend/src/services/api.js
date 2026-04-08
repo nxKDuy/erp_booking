@@ -303,8 +303,9 @@ export const bookingAPI = {
     confirm: (id) => fetchAPI(`/api/bookings/${id}/confirm`, {
         method: 'PUT',
     }),
-    cancel: (id) => fetchAPI(`/api/bookings/${id}/cancel`, {
+    cancel: (id, data) => fetchAPI(`/api/bookings/${id}/cancel`, {
         method: 'PUT',
+        body: JSON.stringify(data || {}),
     }),
     complete: (id) => fetchAPI(`/api/bookings/${id}/complete`, {
         method: 'PUT',
@@ -461,6 +462,38 @@ export const materialAPI = {
     }),
 };
 
+export const materialCategoryAPI = {
+    getAll: () => fetchAPI('/api/material-categories'),
+    create: (data) => fetchAPI('/api/material-categories', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id, data) => fetchAPI(`/api/material-categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id) => fetchAPI(`/api/material-categories/${id}`, { method: 'DELETE' }),
+};
+
+export const invoiceAPI = {
+    getAll: () => fetchAPI('/api/invoices'),
+    getById: (id) => fetchAPI(`/api/invoices/${id}`),
+    getByBookingId: (bookingId) => fetchAPI(`/api/invoices/by-booking/${bookingId}`),
+    addExtraItem: (bookingId, data) => fetchAPI(`/api/invoices/by-booking/${bookingId}/extra-items`, {
+        method: 'POST', body: JSON.stringify(data),
+    }),
+    removeExtraItem: (bookingId, lineIndex) => fetchAPI(`/api/invoices/by-booking/${bookingId}/extra-items/${lineIndex}`, {
+        method: 'DELETE',
+    }),
+    markPaid: (bookingId) => fetchAPI(`/api/invoices/by-booking/${bookingId}/mark-paid`, { method: 'PUT' }),
+    /** Thanh toán tiền mặt trực tiếp */
+    markPaidCash: (bookingId, data) => fetchAPI(`/api/invoices/by-booking/${bookingId}/mark-paid-cash`, {
+        method: 'PUT', body: JSON.stringify(data || {}),
+    }),
+    cancelInvoice: (bookingId, data) => fetchAPI(`/api/invoices/by-booking/${bookingId}/cancel`, {
+        method: 'PUT', body: JSON.stringify(data || {}),
+    }),
+    /** URL SSE stream – dùng để theo dõi kết quả VNPay/QR real-time */
+    getPaymentStreamUrl: (bookingId) => {
+        const token = localStorage.getItem('token') || '';
+        return `${API_BASE_URL}/api/payments/${bookingId}/stream?token=${encodeURIComponent(token)}`;
+    },
+};
+
 const api = {
     authAPI,
     resourceTypeAPI,
@@ -471,6 +504,8 @@ const api = {
     logAPI,
     userAPI,
     materialAPI,
+    materialCategoryAPI,
+    invoiceAPI,
 };
 
 export default api;
