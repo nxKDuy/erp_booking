@@ -3,7 +3,11 @@ package com.booking.service;
 import com.booking.dto.AddExtraItemRequest;
 import com.booking.entity.Booking;
 import com.booking.entity.Invoice;
+import com.booking.entity.Material;
+import com.booking.entity.MaterialUsageLog;
 import com.booking.repository.InvoiceRepository;
+import com.booking.repository.MaterialRepository;
+import com.booking.repository.MaterialUsageLogRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,11 +23,11 @@ import java.util.*;
  * Service quản lý vòng đời Hóa đơn (Invoice).
  *
  * Các trạng thái:
- *   DRAFT   – tạo khi booking được tạo/xác nhận (ước tính chi phí)
- *   ISSUED  – xuất chính thức khi booking hoàn thành
- *   PAID    – đã nhận thanh toán đầy đủ
- *   CANCELLED – booking hủy, ghi nhận cọc/hoàn tiền
- *   VOID    – hủy không phát sinh chi phí
+ * DRAFT – tạo khi booking được tạo/xác nhận (ước tính chi phí)
+ * ISSUED – xuất chính thức khi booking hoàn thành
+ * PAID – đã nhận thanh toán đầy đủ
+ * CANCELLED – booking hủy, ghi nhận cọc/hoàn tiền
+ * VOID – hủy không phát sinh chi phí
  */
 @Service
 public class InvoiceService {
@@ -32,10 +36,16 @@ public class InvoiceService {
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final InvoiceRepository invoiceRepository;
+    private final MaterialRepository materialRepository;
+    private final MaterialUsageLogRepository materialUsageLogRepository;
 
     @Autowired
-    public InvoiceService(InvoiceRepository invoiceRepository) {
+    public InvoiceService(InvoiceRepository invoiceRepository,
+            MaterialRepository materialRepository,
+            MaterialUsageLogRepository materialUsageLogRepository) {
         this.invoiceRepository = invoiceRepository;
+        this.materialRepository = materialRepository;
+        this.materialUsageLogRepository = materialUsageLogRepository;
     }
 
     // ===================================================================
@@ -89,7 +99,8 @@ public class InvoiceService {
     }
 
     private String buildServiceDetail(Booking booking) {
-        if (booking.getStartTime() == null || booking.getEndTime() == null) return "";
+        if (booking.getStartTime() == null || booking.getEndTime() == null)
+            return "";
         long mins = java.time.Duration.between(booking.getStartTime(), booking.getEndTime()).toMinutes();
         if ("HOURLY".equals(booking.getPricingStrategy())) {
             return String.format("%.1f giờ (%d phút)", mins / 60.0, mins);
@@ -101,24 +112,30 @@ public class InvoiceService {
     }
 
     private String resolveDecoratorType(String d) {
-        if (d == null) return "SURCHARGE";
+        if (d == null)
+            return "SURCHARGE";
         String lower = d.toLowerCase();
-        if (lower.contains("vật tư") || lower.contains("vat tu")) return "MATERIAL";
-        if (lower.contains("combo") || lower.contains("discount") || lower.startsWith("-")) return "DISCOUNT";
+        if (lower.contains("vật tư") || lower.contains("vat tu"))
+            return "MATERIAL";
+        if (lower.contains("combo") || lower.contains("discount") || lower.startsWith("-"))
+            return "DISCOUNT";
         return "SURCHARGE";
     }
 
     private String[] parseDecoratorLine(String d) {
         int idx = d.lastIndexOf(": ");
-        if (idx == -1) return new String[]{d, ""};
-        return new String[]{d.substring(0, idx).trim(), d.substring(idx + 2).trim()};
+        if (idx == -1)
+            return new String[] { d, "" };
+        return new String[] { d.substring(0, idx).trim(), d.substring(idx + 2).trim() };
     }
 
     private BigDecimal parseAmount(String text) {
-        if (text == null || text.isBlank()) return BigDecimal.ZERO;
+        if (text == null || text.isBlank())
+            return BigDecimal.ZERO;
         try {
             String cleaned = text.replaceAll("[^\\d.\\-]", "");
-            if (cleaned.isBlank()) return BigDecimal.ZERO;
+            if (cleaned.isBlank())
+                return BigDecimal.ZERO;
             return new BigDecimal(cleaned);
         } catch (Exception e) {
             return BigDecimal.ZERO;
@@ -176,8 +193,9 @@ public class InvoiceService {
         inv.setSubtotal(sub);
         inv.setTotalAmount(booking.getTotalPrice() != null ? booking.getTotalPrice().add(extra) : sub);
 
-        // Cọc: ưu tiên paidAmount (đã thực thu qua cổng), fallback sang depositAmount (thỏa thuận khi đặt lịch)
-        BigDecimal paid    = booking.getPaidAmount()    != null ? booking.getPaidAmount()    : BigDecimal.ZERO;
+        // Cọc: ưu tiên paidAmount (đã thực thu qua cổng), fallback sang depositAmount
+        // (thỏa thuận khi đặt lịch)
+        BigDecimal paid = booking.getPaidAmount() != null ? booking.getPaidAmount() : BigDecimal.ZERO;
         BigDecimal agreedDeposit = booking.getDepositAmount() != null ? booking.getDepositAmount() : BigDecimal.ZERO;
         BigDecimal effectiveDeposit = paid.compareTo(BigDecimal.ZERO) > 0 ? paid : agreedDeposit;
         inv.setDepositAmount(effectiveDeposit);
@@ -241,9 +259,9 @@ public class InvoiceService {
     /**
      * Thanh toán tiền mặt – ghi nhận trực tiếp, không qua cổng thanh toán.
      *
-     * @param bookingId    ID booking
-     * @param paidAmount   Số tiền nhận được (null = toàn bộ)
-     * @param notes        Ghi chú (tùy chọn)
+     * @param bookingId  ID booking
+     * @param paidAmount Số tiền nhận được (null = toàn bộ)
+     * @param notes      Ghi chú (tùy chọn)
      */
     @Transactional
     public Invoice markPaidCash(UUID bookingId, BigDecimal paidAmount, String notes) {
@@ -257,7 +275,8 @@ public class InvoiceService {
         // Nếu không truyền số tiền → thanh toán toàn phần
         BigDecimal totalAmt = inv.getTotalAmount() != null ? inv.getTotalAmount() : BigDecimal.ZERO;
         BigDecimal actualPaid = (paidAmount != null && paidAmount.compareTo(BigDecimal.ZERO) > 0)
-                ? paidAmount : totalAmt;
+                ? paidAmount
+                : totalAmt;
 
         // Ghi dòng thanh toán tiền mặt vào line items
         Map<String, Object> cashLine = new LinkedHashMap<>();
@@ -266,15 +285,18 @@ public class InvoiceService {
         cashLine.put("amount", actualPaid);
         cashLine.put("paidAt", LocalDateTime.now().toString());
         cashLine.put("method", "CASH");
-        if (notes != null && !notes.isBlank()) cashLine.put("notes", notes);
-        if (inv.getLineItems() == null) inv.setLineItems(new ArrayList<>());
+        if (notes != null && !notes.isBlank())
+            cashLine.put("notes", notes);
+        if (inv.getLineItems() == null)
+            inv.setLineItems(new ArrayList<>());
         inv.getLineItems().add(cashLine);
 
         inv.setStatus("PAID");
         inv.setPaidAt(LocalDateTime.now());
         inv.setDepositAmount(actualPaid);
         inv.setRemainingAmount(totalAmt.subtract(actualPaid).max(BigDecimal.ZERO));
-        if (notes != null && !notes.isBlank()) inv.setNotes(notes);
+        if (notes != null && !notes.isBlank())
+            inv.setNotes(notes);
 
         Invoice saved = invoiceRepository.save(inv);
         log.info("Hóa đơn {} thanh toán tiền mặt: {}đ", saved.getInvoiceNumber(), actualPaid);
@@ -300,7 +322,7 @@ public class InvoiceService {
 
         // Ưu tiên tiền đã thực thu qua cổng, fallback cọc thỏa thuận khi đặt
         BigDecimal paidViaGateway = booking.getPaidAmount() != null ? booking.getPaidAmount() : BigDecimal.ZERO;
-        BigDecimal agreedDeposit  = booking.getDepositAmount() != null ? booking.getDepositAmount() : BigDecimal.ZERO;
+        BigDecimal agreedDeposit = booking.getDepositAmount() != null ? booking.getDepositAmount() : BigDecimal.ZERO;
         BigDecimal deposit = paidViaGateway.compareTo(BigDecimal.ZERO) > 0 ? paidViaGateway : agreedDeposit;
         BigDecimal retain = retainAmount != null ? retainAmount : BigDecimal.ZERO;
         // Nếu deposit = 0 nhưng retain > 0 (người dùng nhập override khi hủy),
@@ -317,7 +339,8 @@ public class InvoiceService {
         inv.setRemainingAmount(BigDecimal.ZERO);
 
         String noteText = "Hủy booking";
-        if (reason != null && !reason.isBlank()) noteText += ": " + reason;
+        if (reason != null && !reason.isBlank())
+            noteText += ": " + reason;
         if (deposit.compareTo(BigDecimal.ZERO) > 0) {
             noteText += String.format(". Đã nhận cọc: %sđ, Giữ lại: %sđ, Hoàn lại: %sđ",
                     deposit.toPlainString(), retain.toPlainString(), refund.toPlainString());
@@ -371,20 +394,53 @@ public class InvoiceService {
             throw new RuntimeException("Không thể chỉnh sửa hóa đơn ở trạng thái: " + inv.getStatus());
         }
 
+        String itemType = normalizeItemType(req.getItemType());
         BigDecimal qty = req.getQuantity() != null ? req.getQuantity() : BigDecimal.ONE;
         BigDecimal unitPrice = req.getUnitPrice() != null ? req.getUnitPrice() : BigDecimal.ZERO;
         BigDecimal subtotal = unitPrice.multiply(qty);
+        if ("DISCOUNT".equals(itemType) && subtotal.compareTo(BigDecimal.ZERO) > 0) {
+            subtotal = subtotal.negate();
+        }
+
+        Material extraMaterial = null;
+        if ("EXTRA".equals(itemType) && req.getMaterialId() != null && !req.getMaterialId().isBlank()) {
+            extraMaterial = resolveOwnedMaterial(inv.getBooking(), req.getMaterialId());
+            int requiredQty = Math.max(0, qty.setScale(0, java.math.RoundingMode.CEILING).intValue());
+            if (requiredQty > 0) {
+                int currentStock = Math.max(0, extraMaterial.getStockQuantity());
+                if (currentStock < requiredQty) {
+                    throw new RuntimeException("Không đủ tồn kho vật tư ngoài: " + extraMaterial.getName()
+                            + " (cần " + requiredQty + ", còn " + currentStock + ")");
+                }
+                extraMaterial.setStockQuantity(currentStock - requiredQty);
+                materialRepository.save(extraMaterial);
+
+                MaterialUsageLog usageLog = new MaterialUsageLog(
+                        extraMaterial,
+                        inv.getBooking(),
+                        requiredQty,
+                        "DEDUCTED",
+                        "MANUAL_EXTRA");
+                usageLog.setOwner(inv.getBooking().getOwner());
+                usageLog.setConfirmedBy("INVOICE_EXTRA_ITEM");
+                usageLog.setConfirmedAt(LocalDateTime.now());
+                materialUsageLogRepository.save(usageLog);
+            }
+        }
 
         Map<String, Object> item = new LinkedHashMap<>();
-        item.put("itemType", req.getItemType() != null ? req.getItemType() : "EXTRA");
+        item.put("itemType", itemType);
         item.put("name", req.getName());
         item.put("detail", req.getNotes() != null ? req.getNotes() : "");
         item.put("quantity", qty);
         item.put("unit", req.getUnit() != null ? req.getUnit() : "cái");
         item.put("unitPrice", unitPrice);
         item.put("subtotal", subtotal);
-        item.put("amountText", "+" + subtotal.toPlainString() + "đ");
+        item.put("amountText", (subtotal.compareTo(BigDecimal.ZERO) >= 0 ? "+" : "") + subtotal.toPlainString() + "đ");
         item.put("addedAt", LocalDateTime.now().toString());
+        if (extraMaterial != null) {
+            item.put("materialId", extraMaterial.getId().toString());
+        }
 
         List<Map<String, Object>> lines = new ArrayList<>(inv.getLineItems());
         lines.add(item);
@@ -429,6 +485,19 @@ public class InvoiceService {
                 ? (BigDecimal) removed.get("subtotal")
                 : new BigDecimal(removed.get("subtotal").toString());
 
+        Object materialIdRaw = removed.get("materialId");
+        if (materialIdRaw != null && !String.valueOf(materialIdRaw).isBlank()) {
+            Material material = resolveOwnedMaterial(inv.getBooking(), String.valueOf(materialIdRaw));
+            BigDecimal qty = removed.get("quantity") instanceof BigDecimal
+                    ? (BigDecimal) removed.get("quantity")
+                    : new BigDecimal(String.valueOf(removed.getOrDefault("quantity", "0")));
+            int restoreQty = Math.max(0, qty.setScale(0, java.math.RoundingMode.CEILING).intValue());
+            if (restoreQty > 0) {
+                material.setStockQuantity(Math.max(0, material.getStockQuantity()) + restoreQty);
+                materialRepository.save(material);
+            }
+        }
+
         lines.remove(lineIndex);
         inv.setLineItems(lines);
         inv.setExtraFee(inv.getExtraFee().subtract(subtotal).max(BigDecimal.ZERO));
@@ -436,6 +505,28 @@ public class InvoiceService {
         inv.setRemainingAmount(inv.getTotalAmount().subtract(inv.getDepositAmount()).max(BigDecimal.ZERO));
 
         return invoiceRepository.save(inv);
+    }
+
+    private String normalizeItemType(String itemType) {
+        if (itemType == null || itemType.isBlank()) {
+            return "EXTRA";
+        }
+        return itemType.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private Material resolveOwnedMaterial(Booking booking, String materialId) {
+        UUID ownerId = booking.getOwner() != null ? booking.getOwner().getId() : null;
+        if (ownerId == null) {
+            throw new RuntimeException("Booking không có owner để đối chiếu vật tư");
+        }
+        UUID materialUuid;
+        try {
+            materialUuid = UUID.fromString(materialId.trim());
+        } catch (Exception ex) {
+            throw new RuntimeException("materialId không hợp lệ: " + materialId);
+        }
+        return materialRepository.findByIdAndOwner_Id(materialUuid, ownerId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy vật tư ngoài hợp lệ"));
     }
 
     // ===================================================================

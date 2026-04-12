@@ -2,13 +2,13 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
     Layout, Typography, Card, Row, Col, Tag, Button, Space, Tooltip,
     Badge, Empty, Spin, message, Modal, Divider, List, Select,
-    Statistic, Alert, Input, InputNumber, Radio, Segmented,
+    Alert, Input, InputNumber, Radio, Segmented,
 } from 'antd';
 import {
     CheckCircleOutlined, CloseCircleOutlined, ClockCircleOutlined,
     ReloadOutlined, CalendarOutlined,
-    UserOutlined, PhoneOutlined, ExclamationCircleOutlined,
-    RightCircleOutlined, PauseCircleOutlined,
+    PhoneOutlined,
+    RightCircleOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -22,7 +22,7 @@ const { Title, Text } = Typography;
 const { confirm } = Modal;
 
 const STATUS_CONFIG = {
-    PENDING:   { color: 'orange', bg: '#fff7e6', border: '#ffd591', label: 'Chờ xác nhận', icon: <ClockCircleOutlined /> },
+    PENDING: { color: 'orange', bg: '#fff7e6', border: '#ffd591', label: 'Chờ xác nhận', icon: <ClockCircleOutlined /> },
     CONFIRMED: { color: '#1677ff', bg: '#e6f4ff', border: '#91caff', label: 'Đã xác nhận', icon: <RightCircleOutlined /> },
     COMPLETED: { color: '#52c41a', bg: '#f6ffed', border: '#b7eb8f', label: 'Hoàn thành', icon: <CheckCircleOutlined /> },
     CANCELLED: { color: '#ff4d4f', bg: '#fff1f0', border: '#ffa39e', label: 'Đã hủy', icon: <CloseCircleOutlined /> },
@@ -385,7 +385,6 @@ const ResourceCard = ({ resource, onAction }) => {
 const ResourceTimeline = () => {
     const [resources, setResources] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [filterStatus, setFilterStatus] = useState('all');
     const [search, setSearch] = useState('');
     const refreshTimerRef = useRef(null);
     const [lastRefresh, setLastRefresh] = useState(dayjs());
@@ -409,16 +408,16 @@ const ResourceTimeline = () => {
     }, [loadResources]);
 
     // ── Cancel modal state ──────────────────────────────────────────────
-    const [cancelModalOpen, setCancelModalOpen]           = useState(false);
-    const [cancelTarget, setCancelTarget]                 = useState(null);
-    const [cancelReloadFn, setCancelReloadFn]             = useState(null);
-    const [cancelReason, setCancelReason]                 = useState('');
-    const [depositOption, setDepositOption]               = useState('refund');
-    const [retainDeposit, setRetainDeposit]               = useState(null);
-    const [retainMode, setRetainMode]                     = useState('amount');
-    const [retainPercent, setRetainPercent]               = useState(null);
+    const [cancelModalOpen, setCancelModalOpen] = useState(false);
+    const [cancelTarget, setCancelTarget] = useState(null);
+    const [cancelReloadFn, setCancelReloadFn] = useState(null);
+    const [cancelReason, setCancelReason] = useState('');
+    const [depositOption, setDepositOption] = useState('refund');
+    const [retainDeposit, setRetainDeposit] = useState(null);
+    const [retainMode, setRetainMode] = useState('amount');
+    const [retainPercent, setRetainPercent] = useState(null);
     const [cancelDepositOverride, setCancelDepositOverride] = useState(null);
-    const [cancelSubmitting, setCancelSubmitting]         = useState(false);
+    const [cancelSubmitting, setCancelSubmitting] = useState(false);
 
     const openCancelModal = useCallback(async (booking, reload) => {
         setCancelTarget(booking);

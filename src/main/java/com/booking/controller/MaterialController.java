@@ -83,7 +83,8 @@ public class MaterialController {
     }
 
     /**
-     * GET /api/materials/preview/resource/{resourceId} - Xem trước vật tư áp dụng theo resource
+     * GET /api/materials/preview/resource/{resourceId} - Xem trước vật tư áp dụng
+     * theo resource
      */
     @GetMapping("/preview/resource/{resourceId}")
     public ResponseEntity<?> getMaterialPreviewByResource(@PathVariable String resourceId) {
@@ -99,7 +100,8 @@ public class MaterialController {
 
     /**
      * POST /api/materials - Tạo vật tư mới.
-     * resourceTypeId là tùy chọn: nếu bỏ trống, vật tư là "độc lập" (không gắn với loại tài nguyên nào).
+     * resourceTypeId là tùy chọn: nếu bỏ trống, vật tư là "độc lập" (không gắn với
+     * loại tài nguyên nào).
      */
     @PostMapping
     public ResponseEntity<?> createMaterial(@RequestBody Map<String, Object> body) {
@@ -108,7 +110,8 @@ public class MaterialController {
 
             String resourceTypeId = (String) body.get("resourceTypeId");
             UUID rtId = (resourceTypeId != null && !resourceTypeId.isBlank())
-                    ? UUID.fromString(resourceTypeId) : null;
+                    ? UUID.fromString(resourceTypeId)
+                    : null;
 
             String catId = (String) body.get("materialCategoryId");
             UUID categoryId = (catId != null && !catId.isBlank()) ? UUID.fromString(catId) : null;
@@ -130,14 +133,23 @@ public class MaterialController {
             UUID uuid = UUID.fromString(id);
             Material materialData = buildMaterialFromBody(body);
 
+            boolean hasResourceTypeId = body.containsKey("resourceTypeId");
             String resourceTypeId = (String) body.get("resourceTypeId");
-            UUID rtId = (resourceTypeId != null && !resourceTypeId.isBlank())
-                    ? UUID.fromString(resourceTypeId) : null;
+            UUID rtId = (hasResourceTypeId && resourceTypeId != null && !resourceTypeId.isBlank())
+                    ? UUID.fromString(resourceTypeId)
+                    : null;
 
+            boolean hasCategoryId = body.containsKey("materialCategoryId");
             String catId = (String) body.get("materialCategoryId");
-            UUID categoryId = (catId != null && !catId.isBlank()) ? UUID.fromString(catId) : null;
+            UUID categoryId = (hasCategoryId && catId != null && !catId.isBlank()) ? UUID.fromString(catId) : null;
 
-            Material updated = materialService.updateMaterial(uuid, materialData, rtId, categoryId);
+            Material updated = materialService.updateMaterial(
+                    uuid,
+                    materialData,
+                    rtId,
+                    hasResourceTypeId,
+                    categoryId,
+                    hasCategoryId);
             return ResponseEntity.ok(updated);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(error("ID không hợp lệ"));
@@ -244,20 +256,28 @@ public class MaterialController {
     private record ErrorResponse(String message) {
     }
 
-    /** Chuyển request body thành đối tượng Material (không bao gồm quan hệ resourceType/category) */
+    /**
+     * Chuyển request body thành đối tượng Material (không bao gồm quan hệ
+     * resourceType/category)
+     */
     private Material buildMaterialFromBody(Map<String, Object> body) {
         Material m = new Material();
-        if (body.get("name") != null) m.setName((String) body.get("name"));
-        if (body.get("unit") != null) m.setUnit((String) body.get("unit"));
+        if (body.get("name") != null)
+            m.setName((String) body.get("name"));
+        if (body.get("unit") != null)
+            m.setUnit((String) body.get("unit"));
         if (body.get("quantityPerBooking") != null)
             m.setQuantityPerBooking(((Number) body.get("quantityPerBooking")).intValue());
         if (body.get("stockQuantity") != null)
             m.setStockQuantity(((Number) body.get("stockQuantity")).intValue());
         if (body.get("unitPrice") != null)
             m.setUnitPrice(new java.math.BigDecimal(body.get("unitPrice").toString()));
-        if (body.get("imageUrl") != null) m.setImageUrl((String) body.get("imageUrl"));
-        if (body.get("deductionMode") != null) m.setDeductionMode((String) body.get("deductionMode"));
-        if (body.get("status") != null) m.setStatus((String) body.get("status"));
+        if (body.get("imageUrl") != null)
+            m.setImageUrl((String) body.get("imageUrl"));
+        if (body.get("deductionMode") != null)
+            m.setDeductionMode((String) body.get("deductionMode"));
+        if (body.get("status") != null)
+            m.setStatus((String) body.get("status"));
         return m;
     }
 

@@ -40,7 +40,10 @@ public class EmailService {
      * Gửi email đơn giản
      */
     public void sendSimpleEmail(String to, String subject, String text) {
-        if (!isMailConfigured()) return;
+        if (!isMailConfigured()) {
+            logEmail("FAILED", to, subject, null);
+            throw new IllegalStateException("SMTP chưa cấu hình (MAIL_USERNAME/MAIL_PASSWORD)");
+        }
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(fromEmail);
@@ -65,7 +68,10 @@ public class EmailService {
      * Gửi email HTML
      */
     public void sendHtmlEmail(String to, String subject, String htmlContent) {
-        if (!isMailConfigured()) return;
+        if (!isMailConfigured()) {
+            logEmail("FAILED", to, subject, null);
+            throw new IllegalStateException("SMTP chưa cấu hình (MAIL_USERNAME/MAIL_PASSWORD)");
+        }
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");

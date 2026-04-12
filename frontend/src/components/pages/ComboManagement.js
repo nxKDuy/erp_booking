@@ -2,13 +2,14 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
     Card, Table, Button, Modal, Form, Input, InputNumber, message,
     Space, Tag, Row, Col, Tree, Typography, Divider, List, Avatar, Select,
-    Popconfirm, Empty
+    Popconfirm, Empty, DatePicker
 } from 'antd';
 import {
     PlusOutlined, EditOutlined, DeleteOutlined, GiftOutlined,
     FolderOutlined, FileOutlined, ReloadOutlined
 } from '@ant-design/icons';
 import { resourceAPI, comboAPI } from '../../services/api';
+import dayjs from 'dayjs';
 import './ComboManagement.css';
 
 const { Text } = Typography;
@@ -28,6 +29,36 @@ const sortByRecentFirst = (items = []) => {
         const leftId = Number(left?.id || 0);
         return rightId - leftId;
     });
+};
+
+const extractRuleFromItems = (items = []) => {
+    return (items || []).find((item) => {
+        const type = String(item?.itemType || '').toUpperCase();
+        return type === 'RULE' || type === 'CONDITION';
+    }) || null;
+};
+
+const normalizeEditableItems = (items = []) => {
+    return (items || [])
+        .filter((item) => {
+            const type = String(item?.itemType || '').toUpperCase();
+            return type === 'RESOURCE' || type === 'COMBO';
+        })
+        .map((item, index) => ({
+            ...item,
+            id: String(item?.id || item?.itemId || `${item?.itemType || 'ITEM'}-${index}`),
+            itemId: item?.itemId || item?.id,
+            itemType: String(item?.itemType || '').toUpperCase(),
+            price: Number(item?.price || 0),
+            baseItemPrice: Number(
+                item?.baseItemPrice !== undefined && item?.baseItemPrice !== null
+                    ? item.baseItemPrice
+                    : (item?.price || 0)
+            ),
+            childOverridePrice: String(item?.itemType || '').toUpperCase() === 'COMBO'
+                ? (item?.childOverridePrice ?? null)
+                : null,
+        }));
 };
 
 /**
@@ -72,8 +103,9 @@ const ComboManagement = () => {
      */
     const showModal = (combo = null) => {
         if (combo) {
+            const ruleItem = extractRuleFromItems(combo.items || []);
             setEditingCombo(combo);
-            setSelectedItems(combo.items || []);
+            setSelectedItems(normalizeEditableItems(combo.items || []));
             form.setFieldsValue({
                 name: combo.name,
                 description: combo.description,
@@ -81,6 +113,12 @@ const ComboManagement = () => {
                 minBookingAmount: combo.minBookingAmount,
                 maxDiscountAmount: combo.maxDiscountAmount,
                 applicableResourceTypes: combo.applicableResourceTypes || [],
+                ruleMinDurationMinutes: Number(ruleItem?.minDurationMinutes || 0) > 0 ? Number(ruleItem?.minDurationMinutes) : null,
+                ruleMaxDurationMinutes: Number(ruleItem?.maxDurationMinutes || 0) > 0 ? Number(ruleItem?.maxDurationMinutes) : null,
+                ruleMinQuantity: Number(ruleItem?.minQuantity || 0) > 0 ? Number(ruleItem?.minQuantity) : null,
+                ruleMaxQuantity: Number(ruleItem?.maxQuantity || 0) > 0 ? Number(ruleItem?.maxQuantity) : null,
+                ruleValidFrom: ruleItem?.validFrom ? dayjs(ruleItem.validFrom) : null,
+                ruleValidTo: ruleItem?.validTo ? dayjs(ruleItem.validTo) : null,
             });
         } else {
             setEditingCombo(null);
@@ -105,6 +143,8 @@ const ComboManagement = () => {
             name: item.name,
             itemType: isCombo ? 'COMBO' : 'RESOURCE',
             price: isCombo ? item.finalPrice : item.basePrice,
+            baseItemPrice: isCombo ? Number(item.finalPrice || 0) : Number(item.basePrice || 0),
+            childOverridePrice: null,
             children: isCombo ? (item.items || []) : undefined,
         };
         setSelectedItems([...selectedItems, newItem]);
@@ -131,16 +171,81 @@ const ComboManagement = () => {
         if (submitting) return; // Prevent duplicate submission
         setSubmitting(true);
         try {
-            const totalPrice = calculateTotal();
+            const minDuration = Number(values.ruleMinDurationMinutes || 0);
+            const maxDuration = Number(values.ruleMaxDurationMinutes || 0);
+            const minQty = Number(values.ruleMinQuantity || 0);
+            const maxQty = Number(values.ruleMaxQuantity || 0);
+            const validFrom = values.ruleValidFrom ? dayjs(values.ruleValidFrom) : null;
+            const validTo = values.ruleValidTo ? dayjs(values.ruleValidTo) : null;
+
+            if (minDuration > 0 && maxDuration > 0 && minDuration > maxDuration) {
+                message.error('Thời lượng tối thiểu không được lớn hơn thời lượng tối đa');
+                return;
+            }
+            if (minQty > 0 && maxQty > 0 && minQty > maxQty) {
+                message.error('Số lượng tối thiểu không được lớn hơn số lượng tối đa');
+                return;
+            }
+            if (validFrom && validTo && validFrom.isAfter(validTo, 'day')) {
+                message.error('Ngày hiệu lực bắt đầu không được sau ngày kết thúc');
+                return;
+            }
+
+            const finalItems = (selectedItems || []).map((item) => {
+                const normalizedType = String(item?.itemType || '').toUpperCase();
+                if (normalizedType === 'COMBO') {
+                    return {
+                        ...item,
+                        itemType: 'COMBO',
+                        childOverridePrice: Number(item?.childOverridePrice || 0) > 0 ? Number(item.childOverridePrice) : null,
+                        price: Number(item?.price || 0),
+                    };
+                }
+                return {
+                    ...item,
+                    itemType: 'RESOURCE',
+                    childOverridePrice: null,
+                    price: Number(item?.price || 0),
+                };
+            });
+
+            const ruleItem = {
+                itemType: 'RULE',
+                name: 'Điều kiện áp dụng (ERP)',
+                minDurationMinutes: Number(values.ruleMinDurationMinutes || 0) > 0 ? Number(values.ruleMinDurationMinutes) : null,
+                maxDurationMinutes: Number(values.ruleMaxDurationMinutes || 0) > 0 ? Number(values.ruleMaxDurationMinutes) : null,
+                minQuantity: Number(values.ruleMinQuantity || 0) > 0 ? Number(values.ruleMinQuantity) : null,
+                maxQuantity: Number(values.ruleMaxQuantity || 0) > 0 ? Number(values.ruleMaxQuantity) : null,
+                validFrom: values.ruleValidFrom ? dayjs(values.ruleValidFrom).format('YYYY-MM-DD') : null,
+                validTo: values.ruleValidTo ? dayjs(values.ruleValidTo).format('YYYY-MM-DD') : null,
+            };
+
+            const hasRule = [
+                ruleItem.minDurationMinutes,
+                ruleItem.maxDurationMinutes,
+                ruleItem.minQuantity,
+                ruleItem.maxQuantity,
+                ruleItem.validFrom,
+                ruleItem.validTo,
+            ].some((value) => value !== null && value !== undefined && value !== '');
+
+            const totalPrice = finalItems.reduce((sum, item) => sum + (Number(item?.price || 0)), 0);
             const finalPrice = totalPrice * (1 - (values.discountPercent || 0) / 100);
 
             const comboData = {
                 ...values,
-                items: selectedItems,
+                items: hasRule ? [...finalItems, ruleItem] : finalItems,
                 totalPrice,
                 finalPrice: Math.round(finalPrice),
                 status: 'ACTIVE',
             };
+
+            delete comboData.ruleMinDurationMinutes;
+            delete comboData.ruleMaxDurationMinutes;
+            delete comboData.ruleMinQuantity;
+            delete comboData.ruleMaxQuantity;
+            delete comboData.ruleValidFrom;
+            delete comboData.ruleValidTo;
 
             if (editingCombo) {
                 await comboAPI.update(editingCombo.id, comboData);
@@ -159,6 +264,19 @@ const ComboManagement = () => {
         } finally {
             setSubmitting(false);
         }
+    };
+
+    const updateSelectedComboOverridePrice = (itemId, nextPrice) => {
+        const safePrice = Number(nextPrice || 0);
+        setSelectedItems((prev) => prev.map((item) => {
+            if (String(item.id) !== String(itemId)) return item;
+            if (String(item.itemType || '').toUpperCase() !== 'COMBO') return item;
+            return {
+                ...item,
+                childOverridePrice: safePrice > 0 ? safePrice : null,
+                price: safePrice > 0 ? safePrice : Number(item?.baseItemPrice || item?.price || 0),
+            };
+        }));
     };
 
     /**
@@ -394,6 +512,40 @@ const ComboManagement = () => {
                                 </Select>
                             </Form.Item>
 
+                            <Divider>Điều kiện thời gian & số lượng (ERP)</Divider>
+                            <Row gutter={10}>
+                                <Col span={12}>
+                                    <Form.Item name="ruleMinDurationMinutes" label="Thời lượng tối thiểu (phút)">
+                                        <InputNumber min={0} style={{ width: '100%' }} placeholder="VD: 120" />
+                                    </Form.Item>
+                                </Col>
+                                <Col span={12}>
+                                    <Form.Item name="ruleMaxDurationMinutes" label="Thời lượng tối đa (phút)">
+                                        <InputNumber min={0} style={{ width: '100%' }} placeholder="VD: 480" />
+                                    </Form.Item>
+                                </Col>
+                                <Col span={12}>
+                                    <Form.Item name="ruleMinQuantity" label="Số lượng tối thiểu">
+                                        <InputNumber min={0} style={{ width: '100%' }} placeholder="VD: 2" />
+                                    </Form.Item>
+                                </Col>
+                                <Col span={12}>
+                                    <Form.Item name="ruleMaxQuantity" label="Số lượng tối đa">
+                                        <InputNumber min={0} style={{ width: '100%' }} placeholder="VD: 50" />
+                                    </Form.Item>
+                                </Col>
+                                <Col span={12}>
+                                    <Form.Item name="ruleValidFrom" label="Hiệu lực từ ngày">
+                                        <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
+                                    </Form.Item>
+                                </Col>
+                                <Col span={12}>
+                                    <Form.Item name="ruleValidTo" label="Hiệu lực đến ngày">
+                                        <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
+                                    </Form.Item>
+                                </Col>
+                            </Row>
+
                             <Divider>Chọn dịch vụ/tài nguyên (Leaf)</Divider>
                             <div className="resource-list">
                                 {resources.map(res => (
@@ -474,7 +626,22 @@ const ComboManagement = () => {
                                                             </Tag>
                                                         </Space>
                                                     }
-                                                    description={`${item.price?.toLocaleString('vi-VN')}đ`}
+                                                    description={(
+                                                        <Space direction="vertical" size={4}>
+                                                            <Text>{item.price?.toLocaleString('vi-VN')}đ</Text>
+                                                            {item.itemType === 'COMBO' && (
+                                                                <Space size={6}>
+                                                                    <Text type="secondary">Giá combo con tùy chỉnh:</Text>
+                                                                    <InputNumber
+                                                                        min={0}
+                                                                        value={item.childOverridePrice}
+                                                                        placeholder="Giữ giá mặc định"
+                                                                        onChange={(value) => updateSelectedComboOverridePrice(item.id, value)}
+                                                                    />
+                                                                </Space>
+                                                            )}
+                                                        </Space>
+                                                    )}
                                                 />
                                             </List.Item>
                                         )}

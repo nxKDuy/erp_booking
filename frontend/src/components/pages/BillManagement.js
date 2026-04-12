@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
     Table, Card, Button, Modal, Tag, Typography, Row, Col, Divider,
-    Input, DatePicker, Space, Statistic, Tooltip, Badge, Form,
-    Select, InputNumber, message, Alert, Popconfirm, Segmented, AutoComplete, Spin,
+    Input, DatePicker, Space, Statistic, Form,
+    Select, InputNumber, message, Alert, Popconfirm, Segmented, Spin,
     Radio, Checkbox,
 } from 'antd';
 import {
@@ -12,12 +12,48 @@ import {
     QrcodeOutlined, MailOutlined, ClockCircleOutlined,
 } from '@ant-design/icons';
 import { invoiceAPI, materialAPI, materialCategoryAPI, paymentAPI } from '../../services/api';
+import { appendPaymentNotificationStore } from '../../utils/paymentNotifications';
 import dayjs from 'dayjs';
 
 const { Text, Title } = Typography;
 const { RangePicker } = DatePicker;
 const { Option } = Select;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
+const BILL_NAV_EVENT = 'navigate-to-bill-payment';
+const BILL_NAV_STORAGE_KEY = 'booking.bill.nav';
+const BILL_PAGE_CACHE_KEY = 'booking.invoice.cache.v1';
+const BILL_PAGE_CACHE_TTL_MS = 60 * 1000;
+
+let billPageMemoryCache = { timestamp: 0, data: [] };
+
+const writeBillPageCache = (invoices) => {
+    const snapshot = {
+        timestamp: Date.now(),
+        data: Array.isArray(invoices) ? invoices : [],
+    };
+    billPageMemoryCache = snapshot;
+    try {
+        sessionStorage.setItem(BILL_PAGE_CACHE_KEY, JSON.stringify(snapshot));
+    } catch {
+        // ignore
+    }
+};
+
+const readBillPageCache = () => {
+    if (Array.isArray(billPageMemoryCache?.data) && billPageMemoryCache.timestamp) {
+        return billPageMemoryCache;
+    }
+    try {
+        const raw = sessionStorage.getItem(BILL_PAGE_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed?.data)) return null;
+        billPageMemoryCache = parsed;
+        return parsed;
+    } catch {
+        return null;
+    }
+};
 const toAbsoluteAssetUrl = (url) => {
     if (!url) return null;
     const s = String(url).trim().replace(/\\+/g, '/');
@@ -30,32 +66,32 @@ const toAbsoluteAssetUrl = (url) => {
 // =====================================================================
 
 const STATUS_CONFIG = {
-    DRAFT:     { label: 'Ước tính',       color: 'default' },
-    ISSUED:    { label: 'Chờ thanh toán', color: 'warning' },
-    PAID:      { label: 'Đã thanh toán',  color: 'success' },
-    CANCELLED: { label: 'Đã hủy (có cọc)',color: 'error'   },
-    VOID:      { label: 'Đã hủy',         color: 'default' },
+    DRAFT: { label: 'Ước tính', color: 'default' },
+    ISSUED: { label: 'Chờ thanh toán', color: 'warning' },
+    PAID: { label: 'Đã thanh toán', color: 'success' },
+    CANCELLED: { label: 'Đã hủy (có cọc)', color: 'error' },
+    VOID: { label: 'Đã hủy', color: 'default' },
 };
 
 const ITEM_TYPE_CONFIG = {
-    SERVICE:   { label: 'Phí dịch vụ',      color: '#1677ff', bg: '#e6f4ff' },
-    MATERIAL:  { label: 'Vật tư (tự động)', color: '#722ed1', bg: '#f9f0ff' },
-    EXTRA:     { label: 'Vật tư/DV ngoài',  color: '#08979c', bg: '#e6fffb' },
-    SURCHARGE: { label: 'Phụ phí',           color: '#fa8c16', bg: '#fff7e6' },
-    DISCOUNT:  { label: 'Giảm giá',          color: '#f5222d', bg: '#fff1f0' },
-    DEPOSIT:   { label: 'Tiền cọc',          color: '#13c2c2', bg: '#e6fffb' },
-    PENALTY:   { label: 'Phí hủy',           color: '#a8071a', bg: '#fff1f0' },
+    SERVICE: { label: 'Phí dịch vụ', color: '#1677ff', bg: '#e6f4ff' },
+    MATERIAL: { label: 'Vật tư (tự động)', color: '#722ed1', bg: '#f9f0ff' },
+    EXTRA: { label: 'Vật tư/DV ngoài', color: '#08979c', bg: '#e6fffb' },
+    SURCHARGE: { label: 'Phụ phí', color: '#fa8c16', bg: '#fff7e6' },
+    DISCOUNT: { label: 'Giảm giá', color: '#f5222d', bg: '#fff1f0' },
+    DEPOSIT: { label: 'Tiền cọc', color: '#13c2c2', bg: '#e6fffb' },
+    PENALTY: { label: 'Phí hủy', color: '#a8071a', bg: '#fff1f0' },
 };
 
 const fmtMoney = (v) => Number(v || 0).toLocaleString('vi-VN') + 'đ';
 
 // Phụ phí hệ thống (Decorator Pattern - các loại phí có sẵn)
 const SYSTEM_SURCHARGES = [
-    { key: 'VAT',        label: 'Thuế VAT 10%',            pct: 10,  fixed: null, description: 'Áp dụng 10% trên tổng phí dịch vụ' },
-    { key: 'ServiceFee', label: 'Phí dịch vụ 5%',          pct: 5,   fixed: null, description: 'Phí vận hành dịch vụ' },
-    { key: 'PeakHour',   label: 'Giờ cao điểm +20%',       pct: 20,  fixed: null, description: 'Phụ thu giờ cao điểm' },
-    { key: 'Holiday',    label: 'Ngày lễ / Cuối tuần +30%', pct: 30, fixed: null, description: 'Phụ thu ngày lễ, cuối tuần' },
-    { key: 'Custom',     label: 'Tùy chỉnh...', pct: null, fixed: null, description: '' },
+    { key: 'VAT', label: 'Thuế VAT 10%', pct: 10, fixed: null, description: 'Áp dụng 10% trên tổng phí dịch vụ' },
+    { key: 'ServiceFee', label: 'Phí dịch vụ 5%', pct: 5, fixed: null, description: 'Phí vận hành dịch vụ' },
+    { key: 'PeakHour', label: 'Giờ cao điểm +20%', pct: 20, fixed: null, description: 'Phụ thu giờ cao điểm' },
+    { key: 'Holiday', label: 'Ngày lễ / Cuối tuần +30%', pct: 30, fixed: null, description: 'Phụ thu ngày lễ, cuối tuần' },
+    { key: 'Custom', label: 'Tùy chỉnh...', pct: null, fixed: null, description: '' },
 ];
 
 // =====================================================================
@@ -454,6 +490,37 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
     const [matLoading, setMatLoading] = useState(false);
     const [selectedMaterial, setSelectedMaterial] = useState(null);
     const [matQty, setMatQty] = useState(1);
+    const [formDraftByTab, setFormDraftByTab] = useState({
+        SURCHARGE: { name: '', quantity: 1, unit: '%', unitPrice: null, notes: '' },
+        DISCOUNT: { name: '', quantity: 1, unit: 'lần', unitPrice: null, notes: '' },
+    });
+
+    const persistCurrentTabDraft = useCallback((tabKey) => {
+        if (!['SURCHARGE', 'DISCOUNT'].includes(tabKey)) return;
+        const values = form.getFieldsValue(['name', 'quantity', 'unit', 'unitPrice', 'notes']);
+        setFormDraftByTab((prev) => ({
+            ...prev,
+            [tabKey]: {
+                ...prev[tabKey],
+                ...values,
+                quantity: Number(values.quantity ?? prev[tabKey]?.quantity ?? 1),
+                unitPrice: values.unitPrice == null ? prev[tabKey]?.unitPrice ?? null : Number(values.unitPrice),
+            },
+        }));
+    }, [form]);
+
+    const hydrateDraftToForm = useCallback((tabKey) => {
+        if (!['SURCHARGE', 'DISCOUNT'].includes(tabKey)) return;
+        const draft = formDraftByTab[tabKey];
+        if (!draft) return;
+        form.setFieldsValue({
+            name: draft.name ?? '',
+            quantity: Number(draft.quantity ?? 1),
+            unit: draft.unit ?? '',
+            unitPrice: draft.unitPrice == null ? null : Number(draft.unitPrice),
+            notes: draft.notes ?? '',
+        });
+    }, [form, formDraftByTab]);
 
     useEffect(() => {
         if (open) {
@@ -470,6 +537,10 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
             setSelectedSurcharge(null);
             setSelectedMaterial(null);
             setMatQty(1);
+            setFormDraftByTab({
+                SURCHARGE: { name: '', quantity: 1, unit: '%', unitPrice: null, notes: '' },
+                DISCOUNT: { name: '', quantity: 1, unit: 'lần', unitPrice: null, notes: '' },
+            });
             form.resetFields();
         }
     }, [open, form]);
@@ -485,11 +556,14 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
         if (sc && sc.key !== 'Custom') {
             const base = Number(invoiceTotalAmount || 0);
             const amount = sc.pct ? Math.round(base * sc.pct / 100) : 0;
-            form.setFieldsValue({ name: sc.label, quantity: 1, unit: '%', unitPrice: amount, notes: sc.description });
+            const nextDraft = { name: sc.label, quantity: 1, unit: '%', unitPrice: amount, notes: sc.description };
+            setFormDraftByTab((prev) => ({ ...prev, SURCHARGE: nextDraft }));
+            form.setFieldsValue(nextDraft);
         } else {
-            form.setFieldsValue({ name: '', quantity: 1, unit: '', unitPrice: 0, notes: '' });
+            const fallback = formDraftByTab.SURCHARGE || { name: '', quantity: 1, unit: '%', unitPrice: null, notes: '' };
+            form.setFieldsValue(fallback);
         }
-    }, [invoiceTotalAmount, form]);
+    }, [invoiceTotalAmount, form, formDraftByTab]);
 
     const handleOk = async () => {
         setLoading(true);
@@ -498,6 +572,7 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
                 if (!selectedMaterial) { message.warning('Vui lòng chọn vật tư'); return; }
                 await invoiceAPI.addExtraItem(bookingId, {
                     itemType: 'EXTRA',
+                    materialId: selectedMaterial.id,
                     name: selectedMaterial.name,
                     quantity: matQty,
                     unit: selectedMaterial.unit || 'cái',
@@ -506,6 +581,13 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
                 });
             } else {
                 const values = await form.validateFields();
+                setFormDraftByTab((prev) => ({
+                    ...prev,
+                    [tab]: {
+                        ...prev[tab],
+                        ...values,
+                    },
+                }));
                 await invoiceAPI.addExtraItem(bookingId, {
                     itemType: tab,
                     name: values.name,
@@ -519,6 +601,10 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
             form.resetFields();
             setSelectedMaterial(null);
             setSelectedSurcharge(null);
+            setFormDraftByTab({
+                SURCHARGE: { name: '', quantity: 1, unit: '%', unitPrice: null, notes: '' },
+                DISCOUNT: { name: '', quantity: 1, unit: 'lần', unitPrice: null, notes: '' },
+            });
             onSuccess();
         } catch (e) {
             if (e?.message) message.error(e.message);
@@ -528,6 +614,7 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
     };
 
     const handleCancel = () => {
+        persistCurrentTabDraft(tab);
         form.resetFields();
         setSelectedMaterial(null);
         setSelectedSurcharge(null);
@@ -553,7 +640,14 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
         >
             <Segmented
                 value={tab}
-                onChange={(v) => { setTab(v); setSelectedMaterial(null); setSelectedSurcharge(null); form.resetFields(); if (v === 'SURCHARGE') setSurchargeMode('system'); }}
+                onChange={(v) => {
+                    persistCurrentTabDraft(tab);
+                    setTab(v);
+                    if (v === 'SURCHARGE' && !surchargeMode) setSurchargeMode('system');
+                    if (v === 'SURCHARGE' || v === 'DISCOUNT') {
+                        setTimeout(() => hydrateDraftToForm(v), 0);
+                    }
+                }}
                 options={[
                     { label: <span><AppstoreOutlined /> Vật tư ngoài</span>, value: 'EXTRA' },
                     { label: <span><PlusOutlined /> Phụ phí</span>, value: 'SURCHARGE' },
@@ -609,7 +703,12 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
                 <>
                     <Segmented
                         value={surchargeMode}
-                        onChange={(v) => { setSurchargeMode(v); setSelectedSurcharge(null); form.resetFields(); }}
+                        onChange={(v) => {
+                            persistCurrentTabDraft('SURCHARGE');
+                            setSurchargeMode(v);
+                            setSelectedSurcharge(null);
+                            setTimeout(() => hydrateDraftToForm('SURCHARGE'), 0);
+                        }}
                         options={[
                             { label: <span><AppstoreOutlined /> Chọn từ hệ thống</span>, value: 'system' },
                             { label: <span><EditOutlined /> Tùy chỉnh</span>, value: 'custom' },
@@ -635,7 +734,19 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
                             ))}
                         </div>
                     )}
-                    <Form form={form} layout="vertical" initialValues={{ quantity: 1, unit: '%', unitPrice: 0 }}>
+                    <Form
+                        form={form}
+                        layout="vertical"
+                        onValuesChange={(_, allValues) => {
+                            setFormDraftByTab((prev) => ({
+                                ...prev,
+                                SURCHARGE: {
+                                    ...prev.SURCHARGE,
+                                    ...allValues,
+                                },
+                            }));
+                        }}
+                    >
                         {(surchargeMode === 'custom' || selectedSurcharge?.key === 'Custom') && (
                             <Form.Item name="name" label="Tên phụ phí" rules={[{ required: true }]}>
                                 <Input placeholder="VD: Phụ thu ngoài giờ..." />
@@ -648,7 +759,10 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
                             <Col span={8}><Form.Item name="quantity" label="Số lượng"><InputNumber min={0.01} style={{ width: '100%' }} /></Form.Item></Col>
                             <Col span={8}><Form.Item name="unit" label="Đơn vị"><Input placeholder="%, lần..." /></Form.Item></Col>
                             <Col span={8}><Form.Item name="unitPrice" label="Số tiền (đ)" rules={[{ required: true }]}>
-                                <InputNumber min={0} style={{ width: '100%' }} formatter={v => v ? Number(v).toLocaleString('vi-VN') : '0'} parser={v => v ? Number(String(v).replace(/[^0-9]/g, '')) : 0} />
+                                <InputNumber min={0} style={{ width: '100%' }} formatter={v => (v == null || v === '' ? '' : Number(v).toLocaleString('vi-VN'))} parser={v => {
+                                    const raw = String(v || '').replace(/[^0-9]/g, '');
+                                    return raw ? Number(raw) : null;
+                                }} />
                             </Form.Item></Col>
                         </Row>
                         <Form.Item name="notes" label="Ghi chú"><Input.TextArea rows={2} /></Form.Item>
@@ -664,7 +778,19 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
 
             {/* ===== GIẢM GIÁ ===== */}
             {tab === 'DISCOUNT' && (
-                <Form form={form} layout="vertical" initialValues={{ quantity: 1, unit: 'lần', unitPrice: 0 }}>
+                <Form
+                    form={form}
+                    layout="vertical"
+                    onValuesChange={(_, allValues) => {
+                        setFormDraftByTab((prev) => ({
+                            ...prev,
+                            DISCOUNT: {
+                                ...prev.DISCOUNT,
+                                ...allValues,
+                            },
+                        }));
+                    }}
+                >
                     <Alert type="warning" showIcon style={{ marginBottom: 12 }}
                         message="Nhập số tiền giảm. Giá trị sẽ được trừ vào tổng hóa đơn." />
                     <Form.Item name="name" label="Tên khoản giảm" rules={[{ required: true }]}>
@@ -672,7 +798,10 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
                     </Form.Item>
                     <Row gutter={12}>
                         <Col span={12}><Form.Item name="unitPrice" label="Số tiền giảm (đ)" rules={[{ required: true }]}>
-                            <InputNumber min={0} style={{ width: '100%' }} formatter={v => v ? Number(v).toLocaleString('vi-VN') : '0'} parser={v => v ? Number(String(v).replace(/[^0-9]/g, '')) : 0} />
+                            <InputNumber min={0} style={{ width: '100%' }} formatter={v => (v == null || v === '' ? '' : Number(v).toLocaleString('vi-VN'))} parser={v => {
+                                const raw = String(v || '').replace(/[^0-9]/g, '');
+                                return raw ? Number(raw) : null;
+                            }} />
                         </Form.Item></Col>
                         <Col span={12}><Form.Item name="quantity" label="Số lần"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
                     </Row>
@@ -721,6 +850,30 @@ const BillManagement = () => {
     const [paymentTrackers, setPaymentTrackers] = useState({});
     const [nowTick, setNowTick] = useState(Date.now());
     const paymentEsRef = useRef(new Map());
+    const notifiedPaidIdsRef = useRef(new Set());
+
+    const openInvoiceByBookingId = useCallback(async (bookingId, autoOpenPayment = false) => {
+        if (!bookingId) return;
+        try {
+            const inv = await invoiceAPI.getByBookingId(bookingId);
+            setViewInvoice(inv);
+            if (autoOpenPayment && inv?.status === 'ISSUED') {
+                setPaymentMethod('VNPAY');
+                setPaymentMode('FULL');
+                setDepositAmount(null);
+                setCashAmount(null);
+                setCashNotes('');
+                setSendEmail(Boolean(inv?.customerEmail));
+                setReceiverEmail(inv?.customerEmail || '');
+                setPaymentDeliveryStatus(null);
+                setPaymentModalOpen(true);
+            } else if (autoOpenPayment && inv?.status !== 'ISSUED') {
+                message.info('Hóa đơn hiện không ở trạng thái tạo thanh toán (có thể đã thanh toán hoặc đã hủy).');
+            }
+        } catch {
+            message.warning('Không tìm thấy hóa đơn tương ứng với booking này.');
+        }
+    }, []);
 
     // Tick mỗi giây cho countdown VNPay
     useEffect(() => {
@@ -737,15 +890,29 @@ const BillManagement = () => {
         stopPaymentStream(bookingId);
         const url = invoiceAPI.getPaymentStreamUrl(bookingId);
         const es = new EventSource(url);
-        es.onmessage = (ev) => {
+        const handlePayload = (ev) => {
             try {
                 const data = JSON.parse(ev.data);
                 setPaymentTrackers(prev => ({
                     ...prev,
                     [bookingId]: { ...prev[bookingId], ...data, bookingId },
                 }));
+                if (data.paymentStatus === 'PENDING') {
+                    message.info('Đã tạo link thanh toán. Đơn đang chờ khách thanh toán.');
+                }
                 if (data.paymentStatus === 'PAID') {
                     message.success('Thanh toán thành công!');
+                    if (!notifiedPaidIdsRef.current.has(bookingId)) {
+                        notifiedPaidIdsRef.current.add(bookingId);
+                        appendPaymentNotificationStore({
+                            id: `paid-${bookingId}-${Date.now()}`,
+                            bookingId,
+                            title: `Hóa đơn booking #${String(bookingId).slice(0, 8)} đã thanh toán`,
+                            description: `Đã nhận thanh toán thành công qua ${data.paymentMethod || 'cổng thanh toán'}`,
+                            read: false,
+                            createdAt: dayjs().toISOString(),
+                        });
+                    }
                     stopPaymentStream(bookingId);
                     setPaymentTrackers(prev => ({
                         ...prev,
@@ -755,10 +922,12 @@ const BillManagement = () => {
                     invoiceAPI.getByBookingId(bookingId).then(inv => {
                         setViewInvoice(inv);
                         setInvoices(prev => prev.map(i => i.bookingId === bookingId ? { ...i, status: inv.status } : i));
-                    }).catch(() => {});
+                    }).catch(() => { });
                 }
             } catch { /* ignore parse errors */ }
         };
+        es.onmessage = handlePayload;
+        es.addEventListener('payment-status', handlePayload);
         es.onerror = () => { es.close(); paymentEsRef.current.delete(bookingId); };
         paymentEsRef.current.set(bookingId, es);
     }, [stopPaymentStream]);
@@ -838,9 +1007,17 @@ const BillManagement = () => {
                     setPaymentDeliveryStatus({ status: 'SENT', email: res.paymentLinkEmail, msg: `Đã gửi email lúc ${dayjs().format('HH:mm:ss')}` });
                     message.success('Đã gửi link VNPay qua email');
                 } else {
-                    if (sendEmail) setPaymentDeliveryStatus({ status: 'FAILED', email: receiverEmail, msg: res?.paymentLinkEmailError || 'Gửi email thất bại' });
-                    if (res?.paymentUrl) window.open(res.paymentUrl, '_blank', 'noopener,noreferrer');
-                    message.success('Đã tạo link VNPay');
+                    if (sendEmail) {
+                        setPaymentDeliveryStatus({
+                            status: 'FAILED',
+                            email: receiverEmail,
+                            msg: (res?.paymentLinkEmailError || 'Gửi email thất bại') + '. Link đã được tạo trong hệ thống.',
+                        });
+                        message.warning('Không gửi được email link VNPay. Hệ thống không tự mở tab mới.');
+                    } else {
+                        if (res?.paymentUrl) window.open(res.paymentUrl, '_blank', 'noopener,noreferrer');
+                        message.success('Đã tạo link VNPay');
+                    }
                 }
                 setPaymentModalOpen(false);
             } else {
@@ -875,19 +1052,73 @@ const BillManagement = () => {
         }
     }, [qrData, stopPaymentStream]);
 
-    const loadData = useCallback(async () => {
-        setLoading(true);
+    const loadData = useCallback(async ({ preferCache = true, force = false } = {}) => {
+        const cache = readBillPageCache();
+        const hasCache = Array.isArray(cache?.data);
+        if (preferCache && hasCache) {
+            setInvoices(cache.data);
+        }
+
+        const isFresh = hasCache && (Date.now() - Number(cache.timestamp || 0) < BILL_PAGE_CACHE_TTL_MS);
+        if (!force && isFresh) {
+            return;
+        }
+
+        const silentRefresh = preferCache && hasCache;
+        if (!silentRefresh) setLoading(true);
         try {
             const data = await invoiceAPI.getAll();
-            setInvoices(data || []);
+            const list = Array.isArray(data) ? data : [];
+            setInvoices(list);
+            writeBillPageCache(list);
         } catch {
             // ignore
         } finally {
-            setLoading(false);
+            if (!silentRefresh) setLoading(false);
         }
     }, []);
 
-    useEffect(() => { loadData(); }, [loadData]);
+    useEffect(() => {
+        loadData({ preferCache: true, force: false });
+    }, [loadData]);
+
+    useEffect(() => {
+        const handleBillPaymentNavigation = async (event) => {
+            const bookingId = event?.detail?.bookingId;
+            const autoOpenPayment = Boolean(event?.detail?.autoOpenPayment);
+            if (!bookingId) return;
+            await openInvoiceByBookingId(bookingId, autoOpenPayment);
+            try {
+                sessionStorage.removeItem(BILL_NAV_STORAGE_KEY);
+            } catch {
+                // ignore
+            }
+        };
+
+        window.addEventListener(BILL_NAV_EVENT, handleBillPaymentNavigation);
+
+        try {
+            const pendingRaw = sessionStorage.getItem(BILL_NAV_STORAGE_KEY);
+            if (pendingRaw) {
+                const pending = JSON.parse(pendingRaw);
+                const bookingId = pending?.bookingId;
+                const autoOpenPayment = Boolean(pending?.autoOpenPayment);
+                if (bookingId) {
+                    openInvoiceByBookingId(bookingId, autoOpenPayment).finally(() => {
+                        try {
+                            sessionStorage.removeItem(BILL_NAV_STORAGE_KEY);
+                        } catch {
+                            // ignore
+                        }
+                    });
+                }
+            }
+        } catch {
+            // ignore
+        }
+
+        return () => window.removeEventListener(BILL_NAV_EVENT, handleBillPaymentNavigation);
+    }, [openInvoiceByBookingId]);
 
     const handlePrint = useCallback(() => {
         const content = document.getElementById('bill-print-area');
@@ -907,17 +1138,6 @@ const BillManagement = () => {
         printWindow.focus();
         setTimeout(() => { printWindow.print(); printWindow.close(); }, 400);
     }, [viewInvoice]);
-
-    const handleMarkPaid = useCallback(async (invoice) => {
-        try {
-            const updated = await invoiceAPI.markPaid(invoice.bookingId);
-            message.success(`Hóa đơn ${updated.invoiceNumber} đã thanh toán`);
-            setViewInvoice(updated);
-            loadData();
-        } catch (e) {
-            message.error(e?.message || 'Lỗi khi cập nhật');
-        }
-    }, [loadData]);
 
     const handleRemoveExtra = useCallback(async (bookingId, lineIndex) => {
         try {
@@ -1143,7 +1363,7 @@ const BillManagement = () => {
                         onChange={setDateRange}
                         format="DD/MM/YYYY"
                     />
-                    <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
+                    <Button icon={<ReloadOutlined />} onClick={() => loadData({ preferCache: false, force: true })} loading={loading}>
                         Làm mới
                     </Button>
                     <Text type="secondary" style={{ fontSize: 12 }}>
@@ -1277,8 +1497,8 @@ const BillManagement = () => {
                 okButtonProps={{ loading: paymentSubmitting }}
                 okText={
                     paymentMethod === 'CASH' ? 'Xác nhận thu tiền mặt'
-                    : paymentMethod === 'VNPAY' ? 'Gửi thanh toán VNPay'
-                    : 'Tạo mã QR tại quầy'
+                        : paymentMethod === 'VNPAY' ? 'Gửi thanh toán VNPay'
+                            : 'Tạo mã QR tại quầy'
                 }
                 cancelText="Hủy"
                 width="min(520px, 95vw)"
@@ -1421,7 +1641,7 @@ const BillManagement = () => {
                                     />
                                 )}
                                 <Text type="secondary" style={{ fontSize: 12 }}>
-                                    Link VNPay có hiệu lực 15 phút. Khách tự nhập thông tin thẻ.
+                                    Link VNPay có hiệu lực 15 phút. Khi bật gửi email, hệ thống sẽ không tự mở tab thanh toán mới.
                                 </Text>
                                 {paymentDeliveryStatus && (
                                     <Alert

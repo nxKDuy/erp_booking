@@ -69,7 +69,7 @@ public class RegistrationService {
 
         // 3. Gán role ROLE_ADMIN mặc định
         Role defaultRole = roleRepository.findByName("ROLE_ADMIN")
-            .orElseThrow(() -> new RuntimeException("Không tìm thấy vai trò ROLE_ADMIN"));
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy vai trò ROLE_ADMIN"));
         user.addRole(defaultRole);
 
         User savedUser = userRepository.save(user);
@@ -97,13 +97,13 @@ public class RegistrationService {
         if (!request.getPassword().equals(request.getConfirmPassword())) {
             throw new IllegalArgumentException("Xác nhận mật khẩu không khớp");
         }
-        if (userRepository.existsByUsername(request.getUsername().trim())) {
+        if (userRepository.existsByUsernameIgnoreCase(request.getUsername().trim())) {
             throw new IllegalArgumentException("Tên đăng nhập đã tồn tại");
         }
-        // Email chỉ phải duy nhất trong cùng tenant (mỗi doanh nghiệp có không gian riêng)
-        // Tại thời điểm đăng ký mới, tenantId sẽ là UUID mới nên email không thể trùng.
-        // Nhưng kiểm tra này vẫn hữu ích để tránh đăng ký lại cùng email nếu user cố ý.
-        // Vì đây là đăng ký lần đầu (tạo tenant mới), không có tenant nào trùng nên skip check email global.
+        String email = request.getEmail() != null ? request.getEmail().trim() : "";
+        if (!email.isEmpty() && userRepository.existsByEmailIgnoreCase(email)) {
+            throw new IllegalArgumentException("Email đã tồn tại trên hệ thống");
+        }
     }
 
     /**
@@ -121,4 +121,3 @@ public class RegistrationService {
         }
     }
 }
-

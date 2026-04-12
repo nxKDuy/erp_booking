@@ -1,7 +1,9 @@
 package com.booking.repository;
 
 import com.booking.entity.Booking;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -111,4 +113,12 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
         List<Booking> findBookingsBetween(
                         @Param("startDate") LocalDateTime startDate,
                         @Param("endDate") LocalDateTime endDate);
+
+        /**
+         * Khóa booking khi xử lý thanh toán để tránh cập nhật đồng thời gây cộng tiền 2
+         * lần.
+         */
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT b FROM Booking b WHERE b.id = :id")
+        Optional<Booking> findByIdForUpdate(@Param("id") UUID id);
 }

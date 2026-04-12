@@ -7,7 +7,6 @@ import {
     PhoneOutlined,
     IdcardOutlined,
     UserAddOutlined,
-    SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { authAPI, getToken } from '../services/api';
 import { useNavigate, Link } from 'react-router-dom';
@@ -19,6 +18,8 @@ const Register = () => {
     const navigate = useNavigate();
 
     useEffect(() => {
+        document.title = 'Đăng ký | Đặt lịch dịch vụ';
+
         if (getToken()) {
             navigate('/', { replace: true });
         }

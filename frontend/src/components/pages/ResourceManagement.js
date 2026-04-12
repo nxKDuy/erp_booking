@@ -272,6 +272,12 @@ const ResourceManagement = () => {
             color: 'purple',
             description: 'Giá = Giá cơ bản × Số ngày thuê'
         },
+        SMART_FLEX: {
+            label: 'Thông minh ngày/giờ',
+            icon: <StarOutlined />,
+            color: 'cyan',
+            description: 'Tự động chọn mức giá tốt hơn giữa theo giờ và theo ngày'
+        },
         CUSTOM_UNIT: {
             label: 'Đơn vị tùy chỉnh',
             icon: <ClockCircleOutlined />,
@@ -307,6 +313,8 @@ const ResourceManagement = () => {
 
         return normalized.length > 0 ? normalized : DEFAULT_CUSTOM_UNIT_PRESETS;
     }, [selectedTypeConfig]);
+
+    const availablePricingStrategies = Object.keys(PRICING_STRATEGIES);
 
     const typeMaterialEstimatedCost = useMemo(() => {
         return (typeMaterialsPreview || []).reduce((sum, item) => {
@@ -544,7 +552,10 @@ const ResourceManagement = () => {
             form.setFieldsValue({
                 pricingStrategy: defaultStrategy,
                 status: 'AVAILABLE',
-                cleanupBufferMinutes: 1
+                cleanupBufferMinutes: 1,
+                allowedPricingStrategies: [defaultStrategy],
+                enforceMaxHours: false,
+                maxDepositPercent: 50,
             });
             if (defaultStrategy === 'CUSTOM_UNIT') {
                 ensureCustomUnitDefaults();
@@ -1269,6 +1280,10 @@ const ResourceManagement = () => {
                                         const typeConfig = getTypeConfig(value);
                                         if (typeConfig?.defaultPricingStrategy) {
                                             form.setFieldValue('pricingStrategy', typeConfig.defaultPricingStrategy);
+                                            const existingAllowed = form.getFieldValue('allowedPricingStrategies');
+                                            if (!Array.isArray(existingAllowed) || existingAllowed.length === 0) {
+                                                form.setFieldValue('allowedPricingStrategies', [typeConfig.defaultPricingStrategy]);
+                                            }
                                             setSelectedStrategy(typeConfig.defaultPricingStrategy);
                                             if (typeConfig.defaultPricingStrategy === 'CUSTOM_UNIT') {
                                                 ensureCustomUnitDefaults();
@@ -1309,6 +1324,10 @@ const ResourceManagement = () => {
                                 <Select
                                     onChange={(value) => {
                                         setSelectedStrategy(value);
+                                        const existingAllowed = form.getFieldValue('allowedPricingStrategies');
+                                        if (!Array.isArray(existingAllowed) || existingAllowed.length === 0) {
+                                            form.setFieldValue('allowedPricingStrategies', [value]);
+                                        }
                                         if (value === 'CUSTOM_UNIT') {
                                             ensureCustomUnitDefaults();
                                         }
@@ -1377,6 +1396,78 @@ const ResourceManagement = () => {
                             style={{ marginBottom: 16 }}
                         />
                     )}
+
+                    <Divider orientation="left">Chính sách giá & cọc</Divider>
+                    <Row gutter={16}>
+                        <Col span={24}>
+                            <Form.Item
+                                name="allowedPricingStrategies"
+                                label="Cho phép người dùng chọn chính sách giá"
+                                tooltip="Danh sách chiến lược hiển thị tại màn hình đặt lịch. Để trống sẽ tự dùng chiến lược mặc định của tài nguyên."
+                            >
+                                <Select
+                                    mode="multiple"
+                                    allowClear
+                                    options={availablePricingStrategies.map((code) => ({
+                                        value: code,
+                                        label: PRICING_STRATEGIES[code]?.label || code,
+                                    }))}
+                                    placeholder="VD: Theo giờ + Theo ngày + Thông minh ngày/giờ"
+                                />
+                            </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                            <Form.Item
+                                name="maxHours"
+                                label="Giờ tối đa khuyến nghị"
+                                tooltip="Ngưỡng tham chiếu cho booking theo giờ."
+                            >
+                                <InputNumber min={1} max={720} precision={0} style={{ width: '100%' }} placeholder="VD: 10" />
+                            </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                            <Form.Item
+                                name="enforceMaxHours"
+                                label="Khóa cứng maxHours"
+                                valuePropName="checked"
+                                tooltip="Bật nếu muốn chặn booking vượt maxHours; tắt để chỉ cảnh báo mềm."
+                            >
+                                <Switch checkedChildren="Bật" unCheckedChildren="Tắt" />
+                            </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                            <Form.Item
+                                name="maxDepositPercent"
+                                label="Cọc tối đa (%)"
+                                tooltip="Chặn nhập cọc vượt % này ở màn đặt lịch."
+                            >
+                                <InputNumber min={0} max={100} precision={0} style={{ width: '100%' }} placeholder="VD: 50" />
+                            </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                            <Form.Item
+                                name="maxDepositAmount"
+                                label="Cọc tối đa tuyệt đối (đ)"
+                                tooltip="Giới hạn số tiền cọc tuyệt đối. Hệ thống lấy min giữa mức này và % cọc."
+                            >
+                                <InputNumber
+                                    min={0}
+                                    step={10000}
+                                    style={{ width: '100%' }}
+                                    formatter={value => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                                    parser={value => value.replace(/\$\s?|(,*)/g, '')}
+                                    placeholder="VD: 2,000,000"
+                                />
+                            </Form.Item>
+                        </Col>
+                    </Row>
+                    <Alert
+                        type="info"
+                        showIcon
+                        style={{ marginBottom: 16 }}
+                        message="Policy sẽ áp dụng ngay ở màn Booking"
+                        description="Allowed Pricing Strategies điều khiển lựa chọn chính sách giá; maxDepositPercent/maxDepositAmount chặn cọc sai ngay từ bước 3; enforceMaxHours điều khiển chặn cứng hay cảnh báo mềm."
+                    />
 
                     {renderDynamicFields()}
 
@@ -1984,8 +2075,8 @@ const ResourceManagement = () => {
                                                     }
                                                 >
                                                     {({ getFieldValue }) => {
-                                        const inputType = (getFieldValue(['attributeSchema', name, 'inputType']) || '').toLowerCase();
-                                        if (inputType === 'select' || inputType === 'multi_select') {
+                                                        const inputType = (getFieldValue(['attributeSchema', name, 'inputType']) || '').toLowerCase();
+                                                        if (inputType === 'select' || inputType === 'multi_select') {
                                                             return (
                                                                 <Form.Item
                                                                     {...restField}

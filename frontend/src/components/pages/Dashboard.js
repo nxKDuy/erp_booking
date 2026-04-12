@@ -45,8 +45,8 @@ const PRESET_OPTIONS = ['Hôm nay', 'Tuần này', 'Tháng này', 'Tuỳ chọn'
 
 const getPresetRange = (preset) => {
     const now = dayjs();
-    if (preset === 'Hôm nay')   return [now.startOf('day'),  now.endOf('day')];
-    if (preset === 'Tuần này')  return [now.startOf('week'), now.endOf('week')];
+    if (preset === 'Hôm nay') return [now.startOf('day'), now.endOf('day')];
+    if (preset === 'Tuần này') return [now.startOf('week'), now.endOf('week')];
     if (preset === 'Tháng này') return [now.startOf('month'), now.endOf('month')];
     return null;
 };
@@ -54,8 +54,8 @@ const getPresetRange = (preset) => {
 const Dashboard = () => {
     const [loading, setLoading] = useState(true);
     const [resources, setResources] = useState([]);
-    const [bookings, setBookings]   = useState([]);
-    const [invoices, setInvoices]   = useState([]);
+    const [bookings, setBookings] = useState([]);
+    const [invoices, setInvoices] = useState([]);
     const currentUser = getUser();
     const isAdmin = currentUser?.roles?.includes('ROLE_ADMIN');
 
@@ -104,10 +104,10 @@ const Dashboard = () => {
 
     // ── Thống kê từ hóa đơn trong bộ lọc ────────────────────────────────
     const revenueStats = useMemo(() => {
-        const paidRevenue   = filteredPaidInvoices.reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
-        const serviceFee    = filteredPaidInvoices.reduce((s, inv) => s + sumLine(inv.lineItems, ['SERVICE']), 0);
-        const surchargeFee  = filteredPaidInvoices.reduce((s, inv) => s + sumLine(inv.lineItems, ['SURCHARGE']), 0);
-        const materialFee   = filteredPaidInvoices.reduce((s, inv) => s + sumLine(inv.lineItems, ['MATERIAL', 'EXTRA']), 0);
+        const paidRevenue = filteredPaidInvoices.reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
+        const serviceFee = filteredPaidInvoices.reduce((s, inv) => s + sumLine(inv.lineItems, ['SERVICE']), 0);
+        const surchargeFee = filteredPaidInvoices.reduce((s, inv) => s + sumLine(inv.lineItems, ['SURCHARGE']), 0);
+        const materialFee = filteredPaidInvoices.reduce((s, inv) => s + sumLine(inv.lineItems, ['MATERIAL', 'EXTRA']), 0);
         const discountTotal = filteredPaidInvoices.reduce((s, inv) => s + sumLine(inv.lineItems, ['DISCOUNT']), 0);
 
         // Cọc giữ lại từ hủy cũng là doanh thu thực sự
@@ -120,18 +120,18 @@ const Dashboard = () => {
         });
         const retainFee = cancelledInPeriod.reduce((s, inv) => {
             const dep = Number(inv.depositAmount || 0);
-            const ref = Number(inv.refundAmount  || 0);
+            const ref = Number(inv.refundAmount || 0);
             return s + Math.max(dep - ref, 0);
         }, 0);
 
-        const totalRevenue  = paidRevenue + retainFee;
-        const invoiceCount  = filteredPaidInvoices.length;
+        const totalRevenue = paidRevenue + retainFee;
+        const invoiceCount = filteredPaidInvoices.length;
         const avgPerInvoice = invoiceCount > 0 ? Math.round(paidRevenue / invoiceCount) : 0;
 
         return { totalRevenue, paidRevenue, retainFee, serviceFee, surchargeFee, materialFee, discountTotal, invoiceCount, avgPerInvoice };
     }, [filteredPaidInvoices, invoices, dateRange]);
 
-    // ── Doanh thu dự kiến (ISSUED – chờ thanh toán) ──────────────────────
+    // ── Doanh thu dự kiến (ISSUED – chưa thanh toán) ─────────────────────
     const pendingRevenue = useMemo(() => {
         return invoices.filter(inv => inv.status === 'ISSUED')
             .reduce((s, inv) => s + Number(inv.remainingAmount ?? inv.totalAmount ?? 0), 0);
@@ -145,14 +145,14 @@ const Dashboard = () => {
             const [start, end] = dateRange;
             return (d.isAfter(start) || d.isSame(start)) && (d.isBefore(end) || d.isSame(end));
         });
-        const count        = filtered.length;
-        const totalAmount  = filtered.reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
+        const count = filtered.length;
+        const totalAmount = filtered.reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
         // depositAmount trên invoice = tiền đã cọc; refundAmount = tiền đã hoàn
         const totalDeposit = filtered.reduce((s, inv) => s + Number(inv.depositAmount || 0), 0);
-        const totalRefund  = filtered.reduce((s, inv) => s + Number(inv.refundAmount  || 0), 0);
-        const totalRetain  = filtered.reduce((s, inv) => {
+        const totalRefund = filtered.reduce((s, inv) => s + Number(inv.refundAmount || 0), 0);
+        const totalRetain = filtered.reduce((s, inv) => {
             const dep = Number(inv.depositAmount || 0);
-            const ref = Number(inv.refundAmount  || 0);
+            const ref = Number(inv.refundAmount || 0);
             return s + Math.max(dep - ref, 0);
         }, 0);
         return { count, totalAmount, totalDeposit, totalRefund, totalRetain, rows: filtered };
@@ -167,10 +167,10 @@ const Dashboard = () => {
     // ── Phân bố trạng thái booking ────────────────────────────────────────
     const statusSummary = useMemo(() => {
         const defs = [
-            { key: 'COMPLETED', label: 'Hoàn thành',  color: '#52c41a' },
+            { key: 'COMPLETED', label: 'Hoàn thành', color: '#52c41a' },
             { key: 'CONFIRMED', label: 'Đã xác nhận', color: '#1677ff' },
-            { key: 'PENDING',   label: 'Chờ xử lý',   color: '#faad14' },
-            { key: 'CANCELLED', label: 'Đã hủy',      color: '#ff4d4f' },
+            { key: 'PENDING', label: 'Chờ xử lý', color: '#faad14' },
+            { key: 'CANCELLED', label: 'Đã hủy', color: '#ff4d4f' },
         ];
         const total = bookings.length;
         return defs.map(d => {
@@ -199,7 +199,7 @@ const Dashboard = () => {
         const entries = Object.entries(map).map(([name, revenue]) => ({ name, revenue })).sort((a, b) => b.revenue - a.revenue).slice(0, 5);
         const max = entries.reduce((m, e) => Math.max(m, e.revenue), 0);
         return entries.map(e => ({ ...e, percent: max > 0 ? Math.round(e.revenue / max * 100) : 0 }));
-    }, [filteredPaidInvoices, resources]);
+    }, [filteredPaidInvoices]);
 
     // ── Hóa đơn chi tiết cho bảng báo cáo (bao gồm cả đã hủy) ──────────
     const reportRows = useMemo(() => {
@@ -209,9 +209,9 @@ const Dashboard = () => {
         ].sort((a, b) => dayjs(b.paidAt || b.cancelledAt || b.updatedAt).diff(dayjs(a.paidAt || a.cancelledAt || a.updatedAt)));
 
         return allRelevant.map(inv => {
-            const svc  = sumLine(inv.lineItems, ['SERVICE']);
-            const sur  = sumLine(inv.lineItems, ['SURCHARGE']);
-            const mat  = sumLine(inv.lineItems, ['MATERIAL', 'EXTRA']);
+            const svc = sumLine(inv.lineItems, ['SERVICE']);
+            const sur = sumLine(inv.lineItems, ['SURCHARGE']);
+            const mat = sumLine(inv.lineItems, ['MATERIAL', 'EXTRA']);
             const disc = sumLine(inv.lineItems, ['DISCOUNT']);
             const isCancelled = ['CANCELLED', 'VOID'].includes(inv.status);
             return {
@@ -229,7 +229,7 @@ const Dashboard = () => {
                 discount: disc,
                 total: Number(inv.totalAmount || 0),
                 depositAmount: Number(inv.depositAmount || 0),
-                refundAmount: Number(inv.refundAmount  || 0),
+                refundAmount: Number(inv.refundAmount || 0),
                 retainAmount: isCancelled
                     ? Math.max(Number(inv.depositAmount || 0) - Number(inv.refundAmount || 0), 0)
                     : 0,
@@ -241,7 +241,7 @@ const Dashboard = () => {
     const handleExportCsv = useCallback(() => {
         const rows = reportRows.map(r => ({
             'Số hóa đơn': r.invoiceNumber,
-            'Trạng thái': ['CANCELLED','VOID'].includes(r.status) ? 'Đã hủy' : 'Đã thanh toán',
+            'Trạng thái': ['CANCELLED', 'VOID'].includes(r.status) ? 'Đã hủy' : 'Đã thanh toán',
             'Khách hàng': r.customer,
             'Tài nguyên': r.resource,
             'Ngày ghi nhận': r.paidAt,
@@ -283,8 +283,8 @@ const Dashboard = () => {
             key: 'invoiceNumber',
             render: (v, row) => (
                 <Space size={4} direction="vertical" style={{ gap: 2 }}>
-                    <Text strong style={{ color: ['CANCELLED','VOID'].includes(row.status) ? '#ff4d4f' : '#1677ff' }}>{v}</Text>
-                    {['CANCELLED','VOID'].includes(row.status) && (
+                    <Text strong style={{ color: ['CANCELLED', 'VOID'].includes(row.status) ? '#ff4d4f' : '#1677ff' }}>{v}</Text>
+                    {['CANCELLED', 'VOID'].includes(row.status) && (
                         <Tag color="error" style={{ fontSize: 10, padding: '0 4px' }}>Đã hủy</Tag>
                     )}
                 </Space>
@@ -292,7 +292,7 @@ const Dashboard = () => {
             width: 150,
         },
         { title: 'Khách hàng', dataIndex: 'customer', key: 'customer', ellipsis: true },
-        { title: 'Tài nguyên',  dataIndex: 'resource',  key: 'resource',  ellipsis: true },
+        { title: 'Tài nguyên', dataIndex: 'resource', key: 'resource', ellipsis: true },
         {
             title: 'Phí dịch vụ',
             dataIndex: 'serviceFee',
@@ -320,7 +320,7 @@ const Dashboard = () => {
             key: 'total',
             align: 'right',
             render: (v, row) => (
-                <Text strong style={{ color: ['CANCELLED','VOID'].includes(row.status) ? '#999' : '#52c41a' }}>
+                <Text strong style={{ color: ['CANCELLED', 'VOID'].includes(row.status) ? '#999' : '#52c41a' }}>
                     {Number(v).toLocaleString('vi-VN')}đ
                 </Text>
             ),
@@ -330,7 +330,7 @@ const Dashboard = () => {
             dataIndex: 'retainAmount',
             key: 'retainAmount',
             align: 'right',
-            render: (v, row) => ['CANCELLED','VOID'].includes(row.status) && v > 0
+            render: (v, row) => ['CANCELLED', 'VOID'].includes(row.status) && v > 0
                 ? <Tag color="red">{Number(v).toLocaleString('vi-VN')}đ</Tag>
                 : <Text type="secondary">—</Text>,
         },
@@ -375,9 +375,9 @@ const Dashboard = () => {
             render: status => {
                 const cfg = {
                     CONFIRMED: { color: 'processing', icon: <CheckCircleOutlined />, text: 'Đã xác nhận' },
-                    PENDING:   { color: 'warning',    icon: <SyncOutlined spin />,   text: 'Chờ xử lý' },
-                    COMPLETED: { color: 'success',    icon: <TrophyOutlined />,       text: 'Hoàn thành' },
-                    CANCELLED: { color: 'error',      icon: <ExclamationCircleOutlined />, text: 'Đã hủy' },
+                    PENDING: { color: 'warning', icon: <SyncOutlined spin />, text: 'Chờ xử lý' },
+                    COMPLETED: { color: 'success', icon: <TrophyOutlined />, text: 'Hoàn thành' },
+                    CANCELLED: { color: 'error', icon: <ExclamationCircleOutlined />, text: 'Đã hủy' },
                 };
                 const c = cfg[status] || cfg.PENDING;
                 return <Tag color={c.color} icon={c.icon}>{c.text}</Tag>;
@@ -497,7 +497,7 @@ const Dashboard = () => {
                     />
                     <Progress percent={0} showInfo={false} strokeColor="#faad14" />
                     <Text type="secondary">
-                        {invoices.filter(inv => inv.status === 'ISSUED').length} hóa đơn chờ thanh toán
+                        {invoices.filter(inv => inv.status === 'ISSUED').length} hóa đơn chưa thanh toán
                     </Text>
                 </Card>
             </Col>
@@ -639,9 +639,9 @@ const Dashboard = () => {
 
                         {/* Breakdown */}
                         {[
-                            { label: 'Phí đặt lịch / dịch vụ', value: serviceFee,   color: '#1677ff', icon: <CalendarOutlined />,   desc: 'Giá thuê tài nguyên × thời gian' },
-                            { label: 'Phụ phí',                  value: surchargeFee, color: '#fa8c16', icon: <TagsOutlined />,       desc: 'Phụ phí hệ thống + phụ phí tùy chọn' },
-                            { label: 'Vật tư & bán thêm',        value: materialFee,  color: '#722ed1', icon: <ContainerOutlined />,  desc: 'Vật tư theo loại tài nguyên + vật tư độc lập' },
+                            { label: 'Phí đặt lịch / dịch vụ', value: serviceFee, color: '#1677ff', icon: <CalendarOutlined />, desc: 'Giá thuê tài nguyên × thời gian' },
+                            { label: 'Phụ phí', value: surchargeFee, color: '#fa8c16', icon: <TagsOutlined />, desc: 'Phụ phí hệ thống + phụ phí tùy chọn' },
+                            { label: 'Vật tư & bán thêm', value: materialFee, color: '#722ed1', icon: <ContainerOutlined />, desc: 'Vật tư theo loại tài nguyên + vật tư độc lập' },
                             ...(retainFee > 0 ? [{ label: 'Phí hủy / cọc giữ lại', value: retainFee, color: '#ff4d4f', icon: <CloseCircleOutlined />, desc: `Tiền cọc giữ lại từ ${cancelledStats.count} đơn hủy` }] : []),
                             ...(discountTotal > 0 ? [{ label: 'Giảm giá', value: -discountTotal, color: '#999', icon: <TagsOutlined />, desc: 'Tổng giảm giá đã áp dụng' }] : []),
                         ].map(({ label, value, color, icon, desc }) => {
@@ -688,7 +688,7 @@ const Dashboard = () => {
                                     <div key={item.name} className="revenue-row">
                                         <div className="revenue-labels">
                                             <Text strong>
-                                                <span style={{ color: ['#fa8c16','#722ed1','#1677ff','#52c41a','#13c2c2'][idx], marginRight: 6 }}>#{idx + 1}</span>
+                                                <span style={{ color: ['#fa8c16', '#722ed1', '#1677ff', '#52c41a', '#13c2c2'][idx], marginRight: 6 }}>#{idx + 1}</span>
                                                 {item.name}
                                             </Text>
                                             <Text strong style={{ color: '#52c41a' }}>{fmt(item.revenue)}</Text>
@@ -696,7 +696,7 @@ const Dashboard = () => {
                                         <div className="revenue-track">
                                             <div className="revenue-fill" style={{
                                                 width: `${Math.max(item.percent, 3)}%`,
-                                                background: `linear-gradient(90deg,${['#fa8c16','#722ed1','#1677ff','#52c41a','#13c2c2'][idx]}cc,${['#fa8c16','#722ed1','#1677ff','#52c41a','#13c2c2'][idx]}55)`,
+                                                background: `linear-gradient(90deg,${['#fa8c16', '#722ed1', '#1677ff', '#52c41a', '#13c2c2'][idx]}cc,${['#fa8c16', '#722ed1', '#1677ff', '#52c41a', '#13c2c2'][idx]}55)`,
                                             }} />
                                         </div>
                                     </div>
@@ -705,7 +705,7 @@ const Dashboard = () => {
                         )}
                     </Card>
 
-                    {/* Hóa đơn chờ thanh toán */}
+                    {/* Hóa đơn chưa thanh toán */}
                     <Card
                         size="small"
                         style={{ border: '1px solid #ffe7ba', background: '#fffbe6' }}
@@ -718,7 +718,7 @@ const Dashboard = () => {
                             valueStyle={{ color: '#fa8c16', fontSize: 20 }}
                         />
                         <Text type="secondary" style={{ fontSize: 12 }}>
-                            {invoices.filter(i => i.status === 'ISSUED').length} hóa đơn đã xuất, chờ thanh toán
+                            {invoices.filter(i => i.status === 'ISSUED').length} hóa đơn đã xuất, chưa thanh toán
                         </Text>
                     </Card>
                 </Col>
@@ -803,15 +803,15 @@ const Dashboard = () => {
                     rowKey="key"
                     pagination={{ pageSize: 15, size: 'small' }}
                     size="small"
-                    rowClassName={row => ['CANCELLED','VOID'].includes(row.status) ? 'row-cancelled' : ''}
+                    rowClassName={row => ['CANCELLED', 'VOID'].includes(row.status) ? 'row-cancelled' : ''}
                     summary={pageData => {
-                        const paid        = pageData.filter(r => !['CANCELLED','VOID'].includes(r.status));
-                        const cancelled   = pageData.filter(r => ['CANCELLED','VOID'].includes(r.status));
-                        const pageTotal   = paid.reduce((s, r) => s + r.total, 0);
-                        const pageSvc     = paid.reduce((s, r) => s + r.serviceFee, 0);
-                        const pageSur     = paid.reduce((s, r) => s + r.surchargeFee, 0);
-                        const pageMat     = paid.reduce((s, r) => s + r.materialFee, 0);
-                        const pageRetain  = cancelled.reduce((s, r) => s + r.retainAmount, 0);
+                        const paid = pageData.filter(r => !['CANCELLED', 'VOID'].includes(r.status));
+                        const cancelled = pageData.filter(r => ['CANCELLED', 'VOID'].includes(r.status));
+                        const pageTotal = paid.reduce((s, r) => s + r.total, 0);
+                        const pageSvc = paid.reduce((s, r) => s + r.serviceFee, 0);
+                        const pageSur = paid.reduce((s, r) => s + r.surchargeFee, 0);
+                        const pageMat = paid.reduce((s, r) => s + r.materialFee, 0);
+                        const pageRetain = cancelled.reduce((s, r) => s + r.retainAmount, 0);
                         return (
                             <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 700 }}>
                                 <Table.Summary.Cell index={0} colSpan={3}><Text strong>Tổng trang này</Text></Table.Summary.Cell>
@@ -854,9 +854,9 @@ const Dashboard = () => {
     );
 
     const tabItems = [
-        { key: 'overview', label: <span><PieChartOutlined />Tổng quan</span>,     children: TabOverview },
-        { key: 'revenue',  label: <span><BarChartOutlined />Doanh thu</span>,      children: TabRevenue  },
-        { key: 'report',   label: <span><FileTextOutlined />Báo cáo chi tiết</span>, children: TabReport },
+        { key: 'overview', label: <span><PieChartOutlined />Tổng quan</span>, children: TabOverview },
+        { key: 'revenue', label: <span><BarChartOutlined />Doanh thu</span>, children: TabRevenue },
+        { key: 'report', label: <span><FileTextOutlined />Báo cáo chi tiết</span>, children: TabReport },
         { key: 'bookings', label: <span><UnorderedListOutlined />Đặt lịch</span>, children: TabBookings },
     ];
 

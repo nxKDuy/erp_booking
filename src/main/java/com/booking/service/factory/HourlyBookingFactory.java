@@ -53,12 +53,23 @@ public class HourlyBookingFactory implements BookingFactory {
         long totalMinutes = Duration.between(request.getStartTime(), request.getEndTime()).toMinutes();
         long hours = (long) Math.ceil(totalMinutes / 60.0);
         long maxHours = resolveMaxHours(resource);
+        boolean enforceMaxHours = isEnforceMaxHours(resource);
 
         // Tạo Booking entity bằng Builder Pattern
         String baseNotes = request.getNotes() != null ? request.getNotes() : "";
         String maxInfo = maxHours == Long.MAX_VALUE ? "không giới hạn" : String.valueOf(maxHours);
-        String hourInfo = String.format("[Đặt theo giờ: %d giờ (tối đa: %s) | Giá/giờ: %s VNĐ]",
-                hours, maxInfo, resource.getBasePrice().toPlainString());
+        String hourInfo = String.format("[Đặt theo giờ: %d giờ (tối đa: %s%s) | Giá/giờ: %s VNĐ]",
+                hours,
+                maxInfo,
+                enforceMaxHours ? " - giới hạn cứng" : " - khuyến nghị",
+                resource.getBasePrice().toPlainString());
+
+        if (!enforceMaxHours && maxHours != Long.MAX_VALUE && hours > maxHours) {
+            hourInfo += " [Vượt thời lượng khuyến nghị theo giờ - cân nhắc dùng gói theo ngày/booking dài]";
+            logger.warn("Booking theo giờ vượt ngưỡng khuyến nghị: {}h > {}h cho tài nguyên {}",
+                    hours, maxHours, resource != null ? resource.getName() : "unknown");
+        }
+
         String finalNotes = baseNotes.isEmpty() ? hourInfo : baseNotes + " " + hourInfo;
 
         Booking booking = new Booking.BookingBuilder()
@@ -97,6 +108,7 @@ public class HourlyBookingFactory implements BookingFactory {
         long hours = (long) Math.ceil(totalMinutes / 60.0);
         long minHours = resolveMinHours(resource);
         long maxHours = resolveMaxHours(resource);
+        boolean enforceMaxHours = isEnforceMaxHours(resource);
 
         if (hours < minHours) {
             throw new IllegalArgumentException(
@@ -104,8 +116,11 @@ public class HourlyBookingFactory implements BookingFactory {
         }
 
         if (maxHours != Long.MAX_VALUE && hours > maxHours) {
-            throw new IllegalArgumentException(
-                    String.format("Thời gian đặt theo giờ tối đa là %d giờ. Hãy cân nhắc đặt theo ngày.", maxHours));
+            logger.warn(
+                    "Booking theo giờ vượt maxHours cấu hình (soft-check): {}h > {}h cho tài nguyên {}",
+                    hours,
+                    maxHours,
+                    resource != null ? resource.getName() : "unknown");
         }
 
         if (request.getCustomerName() == null || request.getCustomerName().trim().isEmpty()) {
@@ -138,5 +153,23 @@ public class HourlyBookingFactory implements BookingFactory {
             return Math.max(1, n.longValue());
         }
         return DEFAULT_MAX_HOURS;
+    }
+
+    private boolean isEnforceMaxHours(Resource resource) {
+        Map<String, Object> attrs = resource != null ? resource.getDynamicAttributes() : null;
+        if (attrs == null) {
+            return false;
+        }
+        Object value = attrs.get("enforceMaxHours");
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        if (value instanceof String s) {
+            return "true".equalsIgnoreCase(s.trim()) || "1".equals(s.trim());
+        }
+        if (value instanceof Number n) {
+            return n.intValue() == 1;
+        }
+        return false;
     }
 }

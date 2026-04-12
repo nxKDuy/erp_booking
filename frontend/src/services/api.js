@@ -6,6 +6,7 @@
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
 const REQUEST_TIMEOUT_MS = Number(process.env.REACT_APP_API_TIMEOUT_MS || 20000);
 export const USER_UPDATED_EVENT = 'auth-user-updated';
+const GET_MAX_RETRIES = Number(process.env.REACT_APP_API_GET_RETRIES || 8);
 
 const fetchWithTimeout = async (url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) => {
     const controller = new AbortController();
@@ -93,9 +94,11 @@ const fetchAPI = async (url, options = {}) => {
     };
 
     let lastError = null;
+    const method = String(options?.method || 'GET').toUpperCase();
+    const maxAttempts = method === 'GET' ? GET_MAX_RETRIES : 2;
     const shouldRetry = (error) => error?.name === 'AbortError' || error instanceof TypeError;
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
             const response = await fetchWithTimeout(`${API_BASE_URL}${url}`, config);
 
@@ -106,6 +109,11 @@ const fetchAPI = async (url, options = {}) => {
             }
 
             if (!response.ok) {
+                if (response.status >= 500 && attempt < maxAttempts - 1 && method === 'GET') {
+                    const waitMs = Math.min(5000, 600 + attempt * 700);
+                    await new Promise(resolve => setTimeout(resolve, waitMs));
+                    continue;
+                }
                 const error = await response.json().catch(() => ({}));
                 console.error('API Error Response:', { status: response.status, error });
                 throw new Error(error.message || `Lỗi HTTP ${response.status}`);
@@ -115,8 +123,9 @@ const fetchAPI = async (url, options = {}) => {
             return text ? JSON.parse(text) : null;
         } catch (error) {
             lastError = error;
-            if (attempt === 0 && shouldRetry(error)) {
-                await new Promise(resolve => setTimeout(resolve, 600));
+            if (attempt < maxAttempts - 1 && shouldRetry(error)) {
+                const waitMs = Math.min(5000, 600 + attempt * 700);
+                await new Promise(resolve => setTimeout(resolve, waitMs));
                 continue;
             }
 
@@ -367,8 +376,19 @@ export const paymentAPI = {
  */
 export const comboAPI = {
     getAll: () => fetchAPI('/api/combos'),
-    getApplicable: (resourceType, bookingAmount) =>
-        fetchAPI(`/api/combos/applicable?resourceType=${encodeURIComponent(resourceType)}&bookingAmount=${bookingAmount}`),
+    getApplicable: (resourceType, bookingAmount, durationMinutes = null, quantity = null) => {
+        const params = new URLSearchParams({
+            resourceType: String(resourceType || ''),
+            bookingAmount: String(bookingAmount ?? 0),
+        });
+        if (durationMinutes != null) {
+            params.set('durationMinutes', String(durationMinutes));
+        }
+        if (quantity != null) {
+            params.set('quantity', String(quantity));
+        }
+        return fetchAPI(`/api/combos/applicable?${params.toString()}`);
+    },
     getById: (id) => fetchAPI(`/api/combos/${id}`),
     create: (data) => fetchAPI('/api/combos', {
         method: 'POST',

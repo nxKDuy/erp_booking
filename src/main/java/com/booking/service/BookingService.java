@@ -29,6 +29,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -109,11 +110,11 @@ public class BookingService {
 
         // Bước 1: Lấy resource
         UUID resourceId = UUID.fromString(request.getResourceId());
-        Resource resource = resourceService.getResourceById(resourceId);
+        Resource resource = resourceService.getResourceByIdForUpdate(resourceId);
 
         ResourceType resourceType = resourceTypeRepository
-            .findByCodeAndOwner_Id(resource.getType(), ownerScopeService.getScopedOwnerId())
-            .orElse(null);
+                .findByCodeAndOwner_Id(resource.getType(), ownerScopeService.getScopedOwnerId())
+                .orElse(null);
 
         bookingModulePolicyService.validateBooking(resource, resourceType, request);
 
@@ -151,7 +152,15 @@ public class BookingService {
         BigDecimal priceAfterCombo = basePrice;
         if (request.getComboId() != null && !request.getComboId().isBlank()) {
             UUID comboId = UUID.fromString(request.getComboId());
-            priceAfterCombo = comboService.applyComboDiscount(comboId, resource.getType(), basePrice);
+            int durationMinutes = (int) Math.max(1,
+                    ChronoUnit.MINUTES.between(request.getStartTime(), request.getEndTime()));
+            int bookingQuantity = resolveComboQuantity(request.getModuleContext());
+            priceAfterCombo = comboService.applyComboDiscount(
+                    comboId,
+                    resource.getType(),
+                    basePrice,
+                    durationMinutes,
+                    bookingQuantity);
             logger.info("Áp combo {} => {} VNĐ", comboId, priceAfterCombo);
         }
 
@@ -171,7 +180,8 @@ public class BookingService {
         }
         if (materialFee.compareTo(BigDecimal.ZERO) > 0) {
             // Ghi vật tư vào decorator list để hiển thị trên bill
-            List<Map<String, Object>> materialLines = materialService.getMaterialBillLines(resource, request.getModuleContext());
+            List<Map<String, Object>> materialLines = materialService.getMaterialBillLines(resource,
+                    request.getModuleContext());
             for (Map<String, Object> line : materialLines) {
                 appliedDecorators.add(String.format("Vật tư - %s (%s×%s): +%sđ",
                         line.get("name"),
@@ -302,6 +312,7 @@ public class BookingService {
 
     /**
      * Hủy booking, tuỳ chọn giữ lại một phần cọc.
+     * 
      * @param id            ID booking
      * @param reason        Lý do hủy
      * @param retainDeposit Số tiền cọc giữ lại (null = hoàn toàn bộ)
@@ -319,7 +330,8 @@ public class BookingService {
         booking.setStatus("CANCELLED");
         Booking savedBooking = bookingRepository.save(booking);
 
-        logger.info("Đã hủy booking #{} | Lý do: {} | Giữ cọc: {}", id, reason != null ? reason : "Không có", retainDeposit);
+        logger.info("Đã hủy booking #{} | Lý do: {} | Giữ cọc: {}", id, reason != null ? reason : "Không có",
+                retainDeposit);
         saveBookingActionLog(savedBooking, "BookingCancelled", reason == null ? "Huy booking" : reason, "SUCCESS");
 
         // Hủy hóa đơn, ghi nhận tiền cọc
@@ -402,7 +414,8 @@ public class BookingService {
             logger.warn("Không thể xuất invoice cho booking {}: {}", savedBooking.getId(), e.getMessage());
         }
 
-        // Thông báo observers (Observer Pattern) → MaterialDeductionObserver sẽ trừ vật tư
+        // Thông báo observers (Observer Pattern) → MaterialDeductionObserver sẽ trừ vật
+        // tư
         notifyObserversCompleted(savedBooking);
 
         return savedBooking;
@@ -432,7 +445,7 @@ public class BookingService {
      */
     public List<Booking> getBookingsByResource(UUID resourceId) {
         List<Booking> bookings = bookingRepository.findByResource_IdAndOwner_Id(resourceId,
-            ownerScopeService.getScopedOwnerId());
+                ownerScopeService.getScopedOwnerId());
         // Force initialize lazy-loaded resource
         bookings.forEach(booking -> {
             if (booking.getResource() != null) {
@@ -583,5 +596,26 @@ public class BookingService {
         } catch (NumberFormatException ex) {
             return null;
         }
+    }
+
+    private int resolveComboQuantity(Map<String, Object> moduleContext) {
+        if (moduleContext == null || moduleContext.isEmpty()) {
+            return 1;
+        }
+
+        int[] candidates = new int[] {
+                readInt(moduleContext, "ticketCount", -1),
+                readInt(moduleContext, "quantity", -1),
+                readInt(moduleContext, "attendeeCount", -1),
+                readInt(moduleContext, "participantCount", -1),
+                readInt(moduleContext, "seatCount", -1)
+        };
+
+        for (int value : candidates) {
+            if (value > 0) {
+                return value;
+            }
+        }
+        return 1;
     }
 }

@@ -32,6 +32,7 @@ public class DataSeeder {
                         ComboRepository comboRepository,
                         MaterialRepository materialRepository,
                         BookingRepository bookingRepository,
+                        InvoiceRepository invoiceRepository,
                         SystemLogRepository systemLogRepository,
                         com.booking.repository.ResourceTypeTemplateRepository templateRepository) {
 
@@ -44,7 +45,8 @@ public class DataSeeder {
                                 stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS deposit_amount NUMERIC(19,2) DEFAULT 0");
                                 // Thêm payment_mode vào bookings nếu chưa có
                                 stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50)");
-                                System.out.println("Migration: đảm bảo cột deposit_amount và payment_mode trong bookings");
+                                System.out.println(
+                                                "Migration: đảm bảo cột deposit_amount và payment_mode trong bookings");
                         } catch (Exception e) {
                                 System.out.println("Migration warning: " + e.getMessage());
                         }
@@ -127,8 +129,10 @@ public class DataSeeder {
                         // Đồng thời backfill tenantId cho user cũ chưa có tenant
                         final User finalAdmin = admin;
                         userRepository.findAll().forEach(u -> {
-                                boolean hasAdmin = u.getRoles().stream().anyMatch(r -> "ROLE_ADMIN".equals(r.getName()));
-                                boolean hasStaff = u.getRoles().stream().anyMatch(r -> "ROLE_STAFF".equals(r.getName()));
+                                boolean hasAdmin = u.getRoles().stream()
+                                                .anyMatch(r -> "ROLE_ADMIN".equals(r.getName()));
+                                boolean hasStaff = u.getRoles().stream()
+                                                .anyMatch(r -> "ROLE_STAFF".equals(r.getName()));
                                 boolean changed = false;
                                 if (!hasAdmin && !hasStaff) {
                                         u.addRole(staffRole);
@@ -209,6 +213,9 @@ public class DataSeeder {
                                                 "fieldSize", "Sân 7",
                                                 "hasLighting", true,
                                                 "maxHours", 24,
+                                                "enforceMaxHours", false,
+                                                "allowedPricingStrategies", List.of("HOURLY", "DAILY", "SMART_FLEX"),
+                                                "maxDepositPercent", 50,
                                                 "imageGallery", List.of(
                                                                 "https://picsum.photos/seed/field-a1-1/1200/800",
                                                                 "https://picsum.photos/seed/field-a1-2/1200/800",
@@ -220,13 +227,16 @@ public class DataSeeder {
                                                 new BigDecimal("450000"));
                                 fieldB1.setDescription("Sân tiêu chuẩn thi đấu");
                                 fieldB1.setStatus("AVAILABLE");
-                                fieldB1.setPricingStrategy("HOURLY");
+                                fieldB1.setPricingStrategy("DAILY");
                                 fieldB1.setOwner(admin);
                                 fieldB1.setImageUrl("https://picsum.photos/seed/field-b1-main/1200/800");
                                 fieldB1.setDynamicAttributes(new HashMap<>(Map.of(
                                                 "fieldSize", "Sân 11",
                                                 "hasLighting", true,
                                                 "maxHours", 36,
+                                                "enforceMaxHours", false,
+                                                "allowedPricingStrategies", List.of("DAILY", "HOURLY", "SMART_FLEX"),
+                                                "maxDepositPercent", 60,
                                                 "imageGallery", List.of(
                                                                 "https://picsum.photos/seed/field-b1-1/1200/800",
                                                                 "https://picsum.photos/seed/field-b1-2/1200/800",
@@ -245,6 +255,12 @@ public class DataSeeder {
                                                 "capacity", 12,
                                                 "projector", true,
                                                 "maxHours", 10,
+                                                "enforceMaxHours", false,
+                                                "allowedPricingStrategies",
+                                                List.of("HOURLY", "DAILY", "CUSTOM_UNIT", "SMART_FLEX"),
+                                                "billingUnitMinutes", 90,
+                                                "billingUnitLabel", "suất 90 phút",
+                                                "maxDepositPercent", 40,
                                                 "imageGallery", List.of(
                                                                 "https://picsum.photos/seed/meeting-b2-1/1200/800",
                                                                 "https://picsum.photos/seed/meeting-b2-2/1200/800",
@@ -263,6 +279,12 @@ public class DataSeeder {
                                                 "vip", true,
                                                 "maxCapacity", 2,
                                                 "maxHours", 8,
+                                                "enforceMaxHours", false,
+                                                "allowedPricingStrategies",
+                                                List.of("HOURLY", "CUSTOM_UNIT", "SMART_FLEX"),
+                                                "billingUnitMinutes", 45,
+                                                "billingUnitLabel", "block 45 phút",
+                                                "maxDepositPercent", 35,
                                                 "imageGallery", List.of(
                                                                 "https://picsum.photos/seed/spa-vip-1/1200/800",
                                                                 "https://picsum.photos/seed/spa-vip-2/1200/800",
@@ -287,7 +309,8 @@ public class DataSeeder {
                                 towel.setOwner(admin);
                                 materialRepository.save(towel);
 
-                                Material footballBall = new Material("Bóng thi đấu tiêu chuẩn", "quả", 1, "CONFIRM_REQUIRED");
+                                Material footballBall = new Material("Bóng thi đấu tiêu chuẩn", "quả", 1,
+                                                "CONFIRM_REQUIRED");
                                 footballBall.setStockQuantity(30);
                                 footballBall.setUnitPrice(new BigDecimal("220000"));
                                 footballBall.setImageUrl("https://picsum.photos/seed/material-football-ball/800/600");
@@ -312,23 +335,7 @@ public class DataSeeder {
                                 materialRepository.save(aromaOil);
 
                                 // Combo
-                                Combo combo = new Combo("Gói Ưu đãi Đầu tuần", "Giảm giá cho booking đầu tuần");
-                                combo.setOwner(admin);
-                                combo.setStatus("ACTIVE");
-                                combo.setDiscountPercent(15);
-                                combo.setMinBookingAmount(new BigDecimal("300000"));
-                                combo.setMaxDiscountAmount(new BigDecimal("200000"));
-                                combo.setApplicableResourceTypes(List.of(footballType.getCode(), meetingType.getCode(),
-                                                spaType.getCode()));
-                                combo.setItems(List.of(
-                                                Map.of("itemType", "RESOURCE", "itemId", fieldA1.getId().toString(),
-                                                                "name", fieldA1.getName(),
-                                                                "price", fieldA1.getBasePrice()),
-                                                Map.of("itemType", "RESOURCE", "itemId", meetingB2.getId().toString(),
-                                                                "name", meetingB2.getName(),
-                                                                "price", meetingB2.getBasePrice()),
-                                                Map.of("itemType", "SERVICE", "name", "Free đồ uống", "price", 0)));
-                                comboRepository.save(combo);
+                                seedComboCatalog(admin, comboRepository, resourceRepository);
 
                                 // Bookings mẫu
                                 Booking pendingBooking = new Booking();
@@ -366,17 +373,15 @@ public class DataSeeder {
                                 confirmedBooking.setPricingStrategy("HOURLY");
                                 confirmedBooking.setStatus("CONFIRMED");
                                 confirmedBooking.setTotalPrice(new BigDecimal("1925000"));
-                                confirmedBooking.setPaymentMethod("VNPAY");
-                                confirmedBooking.setPaymentStatus("PENDING");
-                                confirmedBooking.setPaymentMode("DEPOSIT");
-                                confirmedBooking.setDepositPercent(30);
-                                confirmedBooking.setPaymentAmount(new BigDecimal("577500"));
+                                confirmedBooking.setPaymentMethod("NONE");
+                                confirmedBooking.setPaymentStatus("UNPAID");
+                                confirmedBooking.setPaymentMode("FULL");
+                                confirmedBooking.setPaymentAmount(new BigDecimal("1925000"));
                                 confirmedBooking.setPaidAmount(BigDecimal.ZERO);
-                                confirmedBooking.setRemainingAmount(new BigDecimal("1347500"));
-                                confirmedBooking.setPaymentTxnRef("SEEDVNPAY001");
+                                confirmedBooking.setRemainingAmount(new BigDecimal("1925000"));
                                 confirmedBooking.setOwner(admin);
                                 confirmedBooking.setAppliedDecorators(List.of("ServiceFee: +87500đ"));
-                                confirmedBooking.setNotes("Booking mẫu để test thanh toán VNPAY");
+                                confirmedBooking.setNotes("Booking mẫu đã xác nhận nhưng chưa thanh toán");
                                 confirmedBooking = bookingRepository.save(confirmedBooking);
 
                                 Booking completedBooking = new Booking();
@@ -406,11 +411,95 @@ public class DataSeeder {
                                 completedBooking.setNotes("Booking mẫu đã hoàn thành");
                                 completedBooking = bookingRepository.save(completedBooking);
 
+                                Booking completedUnpaidBooking = new Booking();
+                                completedUnpaidBooking.setResource(fieldB1);
+                                completedUnpaidBooking.setStartTime(LocalDateTime.now().minusDays(2).withHour(18)
+                                                .withMinute(0).withSecond(0).withNano(0));
+                                completedUnpaidBooking.setEndTime(LocalDateTime.now().minusDays(2).withHour(20)
+                                                .withMinute(30).withSecond(0).withNano(0));
+                                completedUnpaidBooking.setCustomerName("Phạm Quốc D");
+                                completedUnpaidBooking.setCustomerEmail("customerD@example.com");
+                                completedUnpaidBooking.setCustomerPhone("0955555555");
+                                completedUnpaidBooking.setPricingStrategy("HOURLY");
+                                completedUnpaidBooking.setStatus("COMPLETED");
+                                completedUnpaidBooking.setTotalPrice(new BigDecimal("1215000"));
+                                completedUnpaidBooking.setPaymentMethod("NONE");
+                                completedUnpaidBooking.setPaymentStatus("UNPAID");
+                                completedUnpaidBooking.setPaymentMode("FULL");
+                                completedUnpaidBooking.setPaymentAmount(new BigDecimal("1215000"));
+                                completedUnpaidBooking.setPaidAmount(BigDecimal.ZERO);
+                                completedUnpaidBooking.setRemainingAmount(new BigDecimal("1215000"));
+                                completedUnpaidBooking.setOwner(admin);
+                                completedUnpaidBooking.setAppliedDecorators(List.of("ServiceFee: +67500đ"));
+                                completedUnpaidBooking.setNotes("Booking mẫu đã hoàn thành nhưng chưa thanh toán");
+                                completedUnpaidBooking = bookingRepository.save(completedUnpaidBooking);
+
+                                Booking partialDepositBooking = new Booking();
+                                partialDepositBooking.setResource(meetingB2);
+                                partialDepositBooking.setStartTime(LocalDateTime.now().plusDays(4).withHour(13)
+                                                .withMinute(0).withSecond(0).withNano(0));
+                                partialDepositBooking.setEndTime(LocalDateTime.now().plusDays(4).withHour(17)
+                                                .withMinute(0).withSecond(0).withNano(0));
+                                partialDepositBooking.setCustomerName("Đỗ Minh E");
+                                partialDepositBooking.setCustomerEmail("customerE@example.com");
+                                partialDepositBooking.setCustomerPhone("0944444444");
+                                partialDepositBooking.setPricingStrategy("HOURLY");
+                                partialDepositBooking.setStatus("CONFIRMED");
+                                partialDepositBooking.setTotalPrice(new BigDecimal("2200000"));
+                                partialDepositBooking.setPaymentMethod("VNPAY");
+                                partialDepositBooking.setPaymentStatus("PARTIALLY_PAID");
+                                partialDepositBooking.setPaymentMode("DEPOSIT");
+                                partialDepositBooking.setDepositPercent(40);
+                                partialDepositBooking.setPaymentAmount(new BigDecimal("880000"));
+                                partialDepositBooking.setDepositAmount(new BigDecimal("880000"));
+                                partialDepositBooking.setPaidAmount(new BigDecimal("880000"));
+                                partialDepositBooking.setRemainingAmount(new BigDecimal("1320000"));
+                                partialDepositBooking.setPaymentTxnRef("SEED-DEPOSIT-002");
+                                partialDepositBooking.setOwner(admin);
+                                partialDepositBooking
+                                                .setAppliedDecorators(List.of("VAT: +200000đ", "ServiceFee: +100000đ"));
+                                partialDepositBooking.setNotes("Booking mẫu đã đặt cọc một phần");
+                                partialDepositBooking = bookingRepository.save(partialDepositBooking);
+
+                                Booking cancelledBooking = new Booking();
+                                cancelledBooking.setResource(spaVip);
+                                cancelledBooking.setStartTime(LocalDateTime.now().minusDays(3).withHour(10)
+                                                .withMinute(0).withSecond(0).withNano(0));
+                                cancelledBooking.setEndTime(LocalDateTime.now().minusDays(3).withHour(12)
+                                                .withMinute(0).withSecond(0).withNano(0));
+                                cancelledBooking.setCustomerName("Ngô Thu F");
+                                cancelledBooking.setCustomerEmail("customerF@example.com");
+                                cancelledBooking.setCustomerPhone("0933333333");
+                                cancelledBooking.setPricingStrategy("HOURLY");
+                                cancelledBooking.setStatus("CANCELLED");
+                                cancelledBooking.setTotalPrice(new BigDecimal("1400000"));
+                                cancelledBooking.setPaymentMethod("VNPAY");
+                                cancelledBooking.setPaymentStatus("PAID");
+                                cancelledBooking.setPaymentMode("DEPOSIT");
+                                cancelledBooking.setDepositPercent(50);
+                                cancelledBooking.setPaymentAmount(new BigDecimal("700000"));
+                                cancelledBooking.setDepositAmount(new BigDecimal("700000"));
+                                cancelledBooking.setPaidAmount(new BigDecimal("700000"));
+                                cancelledBooking.setRemainingAmount(BigDecimal.ZERO);
+                                cancelledBooking.setPaymentTxnRef("SEED-CANCEL-003");
+                                cancelledBooking.setOwner(admin);
+                                cancelledBooking.setAppliedDecorators(List.of("Holiday: +200000đ"));
+                                cancelledBooking.setNotes("Booking mẫu đã hủy sau khi nhận cọc");
+                                cancelledBooking = bookingRepository.save(cancelledBooking);
+
+                                // Seed invoice đồng bộ với booking mẫu để luôn mở được từ màn booking
+                                ensureSeedInvoice(invoiceRepository, pendingBooking);
+                                ensureSeedInvoice(invoiceRepository, confirmedBooking);
+                                ensureSeedInvoice(invoiceRepository, completedBooking);
+                                ensureSeedInvoice(invoiceRepository, completedUnpaidBooking);
+                                ensureSeedInvoice(invoiceRepository, partialDepositBooking);
+                                ensureSeedInvoice(invoiceRepository, cancelledBooking);
+
                                 // Logs mẫu
                                 SystemLog log1 = new SystemLog("SYSTEM", "DataSeeder", "SeedCompleted",
                                                 "Đã seed dữ liệu mẫu đầy đủ cho admin", "SUCCESS");
                                 log1.setOwner(admin);
-                                log1.setDetails(Map.of("resourceCount", 4, "bookingCount", 3, "materialCount", 2));
+                                log1.setDetails(Map.of("resourceCount", 4, "bookingCount", 6, "materialCount", 5));
                                 systemLogRepository.save(log1);
 
                                 SystemLog log2 = new SystemLog("EMAIL", "EmailNotificationObserver", "BookingConfirmed",
@@ -421,15 +510,421 @@ public class DataSeeder {
                                 systemLogRepository.save(log2);
 
                                 System.out.println(
-                                                "Da seed du lieu day du cho admin: resource types, resources, materials, bookings, combos, logs");
+                                                "Da seed du lieu day du cho admin: resource types, resources, materials, bookings, invoices, combos, logs");
                         }
 
                         seedMultiDomainCatalog(admin, resourceTypeRepository, resourceRepository, materialRepository);
+
+                        seedVarietyBookingsIfNeeded(admin, resourceRepository, bookingRepository, invoiceRepository);
+                        seedComboCatalog(admin, comboRepository, resourceRepository);
+                        backfillInvoicesForOwner(admin, bookingRepository, invoiceRepository);
 
                         seedGlobalTemplates(templateRepository);
 
                         System.out.println("=== HOAN TAT KHOI TAO DU LIEU CO BAN ===");
                 };
+        }
+
+        private static void ensureSeedInvoice(InvoiceRepository invoiceRepository, Booking booking) {
+                if (booking == null || booking.getId() == null
+                                || invoiceRepository.existsByBookingId(booking.getId())) {
+                        return;
+                }
+
+                String invoiceStatus;
+                if ("CANCELLED".equals(booking.getStatus())) {
+                        BigDecimal deposit = booking.getDepositAmount() != null ? booking.getDepositAmount()
+                                        : BigDecimal.ZERO;
+                        invoiceStatus = deposit.compareTo(BigDecimal.ZERO) > 0 ? "CANCELLED" : "VOID";
+                } else if ("PAID".equalsIgnoreCase(String.valueOf(booking.getPaymentStatus()))) {
+                        invoiceStatus = "PAID";
+                } else if ("COMPLETED".equals(booking.getStatus())) {
+                        invoiceStatus = "ISSUED";
+                } else {
+                        invoiceStatus = "DRAFT";
+                }
+
+                BigDecimal total = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
+                BigDecimal paid = booking.getPaidAmount() != null ? booking.getPaidAmount() : BigDecimal.ZERO;
+                BigDecimal deposit = booking.getDepositAmount() != null
+                                && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0
+                                                ? booking.getDepositAmount()
+                                                : paid;
+                BigDecimal remaining = booking.getRemainingAmount() != null
+                                ? booking.getRemainingAmount()
+                                : total.subtract(deposit).max(BigDecimal.ZERO);
+
+                List<Map<String, Object>> lines = new ArrayList<>();
+                Map<String, Object> serviceLine = new LinkedHashMap<>();
+                serviceLine.put("itemType", "SERVICE");
+                serviceLine.put("name", "Phí dịch vụ đặt lịch");
+                serviceLine.put("detail",
+                                booking.getResourceName() != null ? booking.getResourceName() : "Tài nguyên đã đặt");
+                serviceLine.put("quantity", 1);
+                serviceLine.put("unit", "lần");
+                serviceLine.put("unitPrice", total);
+                serviceLine.put("subtotal", total);
+                lines.add(serviceLine);
+
+                if (booking.getAppliedDecorators() != null) {
+                        for (String decorator : booking.getAppliedDecorators()) {
+                                Map<String, Object> line = new LinkedHashMap<>();
+                                line.put("itemType",
+                                                decorator != null && decorator.toLowerCase().contains("vật tư")
+                                                                ? "MATERIAL"
+                                                                : "SURCHARGE");
+                                line.put("name", decorator != null ? decorator : "Decorator");
+                                line.put("detail", "Seed data");
+                                line.put("quantity", 1);
+                                line.put("unit", "");
+                                line.put("unitPrice", BigDecimal.ZERO);
+                                line.put("subtotal", BigDecimal.ZERO);
+                                lines.add(line);
+                        }
+                }
+
+                Invoice invoice = Invoice.builder()
+                                .invoiceNumber("HD-SEED-" + booking.getId().toString().replace("-", "").substring(0, 8)
+                                                .toUpperCase())
+                                .booking(booking)
+                                .status(invoiceStatus)
+                                .build();
+
+                invoice.setCustomerName(booking.getCustomerName());
+                invoice.setCustomerEmail(booking.getCustomerEmail());
+                invoice.setCustomerPhone(booking.getCustomerPhone());
+                invoice.setResourceName(booking.getResourceName());
+                invoice.setPricingStrategy(booking.getPricingStrategy());
+                invoice.setStartTime(booking.getStartTime());
+                invoice.setEndTime(booking.getEndTime());
+                invoice.setBaseBookingFee(total);
+                invoice.setMaterialFee(booking.getMaterialFee());
+                invoice.setExtraFee(BigDecimal.ZERO);
+                invoice.setSubtotal(total);
+                invoice.setTotalAmount(total);
+                invoice.setDepositAmount(deposit);
+                invoice.setRemainingAmount(remaining);
+                invoice.setLineItems(lines);
+                invoice.setNotes((booking.getNotes() != null ? booking.getNotes() + "\n" : "")
+                                + "[Seed] Hóa đơn đồng bộ từ booking mẫu");
+
+                if ("PAID".equals(invoiceStatus)) {
+                        invoice.setIssuedAt(booking.getEndTime() != null ? booking.getEndTime() : LocalDateTime.now());
+                        invoice.setPaidAt(booking.getPaidAt() != null ? booking.getPaidAt() : LocalDateTime.now());
+                } else if ("ISSUED".equals(invoiceStatus)) {
+                        invoice.setIssuedAt(booking.getEndTime() != null ? booking.getEndTime() : LocalDateTime.now());
+                } else if ("CANCELLED".equals(invoiceStatus) || "VOID".equals(invoiceStatus)) {
+                        invoice.setCancelledAt(LocalDateTime.now());
+                        invoice.setRefundAmount(
+                                        deposit.compareTo(BigDecimal.ZERO) > 0 ? BigDecimal.ZERO : BigDecimal.ZERO);
+                }
+
+                invoiceRepository.save(invoice);
+        }
+
+        private static void backfillInvoicesForOwner(
+                        User owner,
+                        BookingRepository bookingRepository,
+                        InvoiceRepository invoiceRepository) {
+                List<Booking> ownerBookings = bookingRepository.findByOwner_IdOrderByCreatedAtDesc(owner.getId());
+                for (Booking booking : ownerBookings) {
+                        ensureSeedInvoice(invoiceRepository, booking);
+                }
+        }
+
+        private static void seedVarietyBookingsIfNeeded(
+                        User owner,
+                        ResourceRepository resourceRepository,
+                        BookingRepository bookingRepository,
+                        InvoiceRepository invoiceRepository) {
+                List<Booking> existing = bookingRepository.findByOwner_IdOrderByCreatedAtDesc(owner.getId());
+                if (existing.size() >= 10) {
+                        return;
+                }
+
+                Set<String> seedMarkers = new HashSet<>();
+                for (Booking b : existing) {
+                        if (b.getNotes() != null && b.getNotes().startsWith("[SEED_VARIETY:")) {
+                                seedMarkers.add(b.getNotes().trim());
+                        }
+                }
+
+                List<Resource> resources = resourceRepository.findByOwner_Id(owner.getId());
+                if (resources.isEmpty()) {
+                        return;
+                }
+
+                Resource r1 = resources.get(0);
+                Resource r2 = resources.size() > 1 ? resources.get(1) : resources.get(0);
+                Resource r3 = resources.size() > 2 ? resources.get(2) : resources.get(0);
+
+                createVarietyBookingIfMissing(
+                                "[SEED_VARIETY:UPCOMING_UNPAID]",
+                                seedMarkers,
+                                bookingRepository,
+                                invoiceRepository,
+                                owner,
+                                r1,
+                                "Vũ Hồng G",
+                                "customerG@example.com",
+                                "0922222222",
+                                LocalDateTime.now().plusDays(5).withHour(7).withMinute(30).withSecond(0).withNano(0),
+                                LocalDateTime.now().plusDays(5).withHour(9).withMinute(0).withSecond(0).withNano(0),
+                                "CONFIRMED",
+                                "UNPAID",
+                                "FULL",
+                                new BigDecimal("780000"),
+                                BigDecimal.ZERO,
+                                new BigDecimal("780000"),
+                                "NONE");
+
+                createVarietyBookingIfMissing(
+                                "[SEED_VARIETY:PARTIAL_DEPOSIT]",
+                                seedMarkers,
+                                bookingRepository,
+                                invoiceRepository,
+                                owner,
+                                r2,
+                                "Bùi Trúc H",
+                                "customerH@example.com",
+                                "0911111111",
+                                LocalDateTime.now().plusDays(6).withHour(15).withMinute(0).withSecond(0).withNano(0),
+                                LocalDateTime.now().plusDays(6).withHour(18).withMinute(0).withSecond(0).withNano(0),
+                                "CONFIRMED",
+                                "PARTIALLY_PAID",
+                                "DEPOSIT",
+                                new BigDecimal("1650000"),
+                                new BigDecimal("500000"),
+                                new BigDecimal("1150000"),
+                                "VNPAY");
+
+                createVarietyBookingIfMissing(
+                                "[SEED_VARIETY:COMPLETED_UNPAID]",
+                                seedMarkers,
+                                bookingRepository,
+                                invoiceRepository,
+                                owner,
+                                r3,
+                                "Hoàng Mạnh K",
+                                "customerK@example.com",
+                                "0909999999",
+                                LocalDateTime.now().minusDays(4).withHour(19).withMinute(0).withSecond(0).withNano(0),
+                                LocalDateTime.now().minusDays(4).withHour(21).withMinute(0).withSecond(0).withNano(0),
+                                "COMPLETED",
+                                "UNPAID",
+                                "FULL",
+                                new BigDecimal("990000"),
+                                BigDecimal.ZERO,
+                                new BigDecimal("990000"),
+                                "NONE");
+
+                createVarietyBookingIfMissing(
+                                "[SEED_VARIETY:LONG_HOURLY_30H]",
+                                seedMarkers,
+                                bookingRepository,
+                                invoiceRepository,
+                                owner,
+                                r1,
+                                "Trương Long L",
+                                "customerL@example.com",
+                                "0901239876",
+                                LocalDateTime.now().plusDays(8).withHour(8).withMinute(0).withSecond(0).withNano(0),
+                                LocalDateTime.now().plusDays(9).withHour(14).withMinute(0).withSecond(0).withNano(0),
+                                "CONFIRMED",
+                                "UNPAID",
+                                "FULL",
+                                new BigDecimal("3900000"),
+                                BigDecimal.ZERO,
+                                new BigDecimal("3900000"),
+                                "NONE");
+        }
+
+        private static void seedComboCatalog(
+                        User owner,
+                        ComboRepository comboRepository,
+                        ResourceRepository resourceRepository) {
+                List<Combo> existing = comboRepository.findByOwner_IdOrderByCreatedAtDesc(owner.getId());
+                Map<String, Combo> byName = new HashMap<>();
+                for (Combo combo : existing) {
+                        byName.put(combo.getName(), combo);
+                }
+
+                List<Resource> resources = resourceRepository.findByOwner_Id(owner.getId());
+                Resource football = resources.stream().filter(r -> "FOOTBALL_FIELD".equalsIgnoreCase(r.getType()))
+                                .findFirst().orElse(null);
+                Resource meeting = resources.stream().filter(r -> "MEETING_ROOM".equalsIgnoreCase(r.getType()))
+                                .findFirst().orElse(null);
+                Resource spa = resources.stream().filter(r -> "SPA_ROOM".equalsIgnoreCase(r.getType())).findFirst()
+                                .orElse(null);
+                Resource cinema = resources.stream().filter(r -> "CINEMA_SCREEN".equalsIgnoreCase(r.getType()))
+                                .findFirst().orElse(null);
+
+                upsertCombo(
+                                owner,
+                                comboRepository,
+                                byName,
+                                "Gói Ưu đãi Đầu tuần",
+                                "Giảm giá tổng quát cho booking cơ bản",
+                                15,
+                                new BigDecimal("300000"),
+                                new BigDecimal("200000"),
+                                List.of("FOOTBALL_FIELD", "MEETING_ROOM", "SPA_ROOM"),
+                                List.of(
+                                                resourceItem(football),
+                                                resourceItem(meeting),
+                                                Map.of("itemType", "SERVICE", "name", "Free đồ uống", "price", 0)));
+
+                upsertCombo(
+                                owner,
+                                comboRepository,
+                                byName,
+                                "Gói Theo Ngày cho Booking dài",
+                                "Tự đề xuất khi đặt theo giờ nhưng thời lượng từ 24 giờ trở lên",
+                                35,
+                                new BigDecimal("1000000"),
+                                new BigDecimal("1500000"),
+                                List.of("FOOTBALL_FIELD", "MEETING_ROOM", "SPA_ROOM", "HOTEL_SUITE"),
+                                List.of(
+                                                Map.of("itemType", "RULE", "name", "Áp dụng cho booking >= 24h",
+                                                                "minDurationMinutes", 1440,
+                                                                "maxDurationMinutes", 10080),
+                                                resourceItem(football),
+                                                resourceItem(spa)));
+
+                upsertCombo(
+                                owner,
+                                comboRepository,
+                                byName,
+                                "Combo Khung giờ ngắn 2-6h",
+                                "Giảm cho booking ngắn giờ, giới hạn số lượng nhỏ",
+                                12,
+                                new BigDecimal("250000"),
+                                new BigDecimal("250000"),
+                                List.of("FOOTBALL_FIELD", "MEETING_ROOM", "SPORT_COURT"),
+                                List.of(
+                                                Map.of("itemType", "RULE", "name", "Duration 120-360 phút",
+                                                                "minDurationMinutes", 120,
+                                                                "maxDurationMinutes", 360, "maxQuantity", 6),
+                                                resourceItem(meeting)));
+
+                upsertCombo(
+                                owner,
+                                comboRepository,
+                                byName,
+                                "Combo Đoàn đông (số lượng)",
+                                "Áp dụng theo số lượng vé/khách lớn",
+                                18,
+                                new BigDecimal("600000"),
+                                new BigDecimal("900000"),
+                                List.of("CINEMA_SCREEN", "EVENT_STAGE", "CLASSROOM"),
+                                List.of(
+                                                Map.of("itemType", "RULE", "name", "Số lượng 4-30", "minQuantity", 4,
+                                                                "maxQuantity", 30),
+                                                resourceItem(cinema)));
+
+                upsertCombo(
+                                owner,
+                                comboRepository,
+                                byName,
+                                "Combo Mùa cao điểm 2026",
+                                "Áp dụng theo thời gian hiệu lực cụ thể",
+                                10,
+                                new BigDecimal("500000"),
+                                new BigDecimal("300000"),
+                                List.of("FOOTBALL_FIELD", "MEETING_ROOM", "SPA_ROOM", "CINEMA_SCREEN"),
+                                List.of(
+                                                Map.of("itemType", "RULE", "name", "Hiệu lực mùa cao điểm", "validFrom",
+                                                                "2026-01-01",
+                                                                "validTo", "2026-12-31"),
+                                                Map.of("itemType", "SERVICE", "name", "Ưu tiên check-in", "price", 0)));
+        }
+
+        private static Map<String, Object> resourceItem(Resource resource) {
+                if (resource == null) {
+                        return Map.of("itemType", "SERVICE", "name", "Resource seed placeholder", "price", 0);
+                }
+                return Map.of(
+                                "itemType", "RESOURCE",
+                                "itemId", resource.getId().toString(),
+                                "name", resource.getName(),
+                                "price", resource.getBasePrice());
+        }
+
+        private static void upsertCombo(
+                        User owner,
+                        ComboRepository comboRepository,
+                        Map<String, Combo> byName,
+                        String name,
+                        String description,
+                        int discountPercent,
+                        BigDecimal minBookingAmount,
+                        BigDecimal maxDiscountAmount,
+                        List<String> applicableTypes,
+                        List<Map<String, Object>> items) {
+                Combo combo = byName.get(name);
+                if (combo == null) {
+                        combo = new Combo(name, description);
+                        combo.setOwner(owner);
+                }
+                combo.setDescription(description);
+                combo.setStatus("ACTIVE");
+                combo.setDiscountPercent(discountPercent);
+                combo.setMinBookingAmount(minBookingAmount);
+                combo.setMaxDiscountAmount(maxDiscountAmount);
+                combo.setApplicableResourceTypes(
+                                applicableTypes != null ? new ArrayList<>(applicableTypes) : new ArrayList<>());
+                combo.setItems(items != null ? new ArrayList<>(items) : new ArrayList<>());
+                Combo saved = comboRepository.save(combo);
+                byName.put(name, saved);
+        }
+
+        private static void createVarietyBookingIfMissing(
+                        String marker,
+                        Set<String> seedMarkers,
+                        BookingRepository bookingRepository,
+                        InvoiceRepository invoiceRepository,
+                        User owner,
+                        Resource resource,
+                        String customerName,
+                        String customerEmail,
+                        String customerPhone,
+                        LocalDateTime start,
+                        LocalDateTime end,
+                        String status,
+                        String paymentStatus,
+                        String paymentMode,
+                        BigDecimal totalPrice,
+                        BigDecimal paidAmount,
+                        BigDecimal remainingAmount,
+                        String paymentMethod) {
+                if (seedMarkers.contains(marker)) {
+                        return;
+                }
+
+                Booking booking = new Booking();
+                booking.setResource(resource);
+                booking.setStartTime(start);
+                booking.setEndTime(end);
+                booking.setCustomerName(customerName);
+                booking.setCustomerEmail(customerEmail);
+                booking.setCustomerPhone(customerPhone);
+                booking.setPricingStrategy(
+                                resource.getPricingStrategy() != null ? resource.getPricingStrategy() : "HOURLY");
+                booking.setStatus(status);
+                booking.setTotalPrice(totalPrice);
+                booking.setPaymentMethod(paymentMethod);
+                booking.setPaymentStatus(paymentStatus);
+                booking.setPaymentMode(paymentMode);
+                booking.setPaymentAmount(totalPrice);
+                booking.setPaidAmount(paidAmount);
+                booking.setDepositAmount(paidAmount);
+                booking.setRemainingAmount(remainingAmount);
+                booking.setOwner(owner);
+                booking.setAppliedDecorators(List.of("ServiceFee: +50000đ"));
+                booking.setNotes(marker);
+
+                Booking saved = bookingRepository.save(booking);
+                ensureSeedInvoice(invoiceRepository, saved);
         }
 
         private static void seedMultiDomainCatalog(User owner,
@@ -471,12 +966,15 @@ public class DataSeeder {
                                 "MedicineBoxOutlined",
                                 "#13c2c2",
                                 List.of(
-                                                Map.of("key", "specialty", "label", "Chuyen khoa", "inputType", "SELECT",
+                                                Map.of("key", "specialty", "label", "Chuyen khoa", "inputType",
+                                                                "SELECT",
                                                                 "required", true, "options",
-                                                                List.of("Noi", "Ngoai", "Nhi", "Da lieu", "Tai mui hong", "Rang ham mat")),
+                                                                List.of("Noi", "Ngoai", "Nhi", "Da lieu",
+                                                                                "Tai mui hong", "Rang ham mat")),
                                                 Map.of("key", "doctorName", "label", "Bac si phu trach", "inputType",
                                                                 "TEXT", "required", true),
-                                                Map.of("key", "consultationDurationMinutes", "label", "Thoi luong kham (phut)", "inputType",
+                                                Map.of("key", "consultationDurationMinutes", "label",
+                                                                "Thoi luong kham (phut)", "inputType",
                                                                 "NUMBER", "required", false)),
                                 "Phong kham Noi tong quat 01",
                                 new BigDecimal("300000"));
@@ -572,7 +1070,8 @@ public class DataSeeder {
                                 "TeamOutlined",
                                 "#2f54eb",
                                 List.of(
-                                                Map.of("key", "equipment", "label", "Thiet bi", "inputType", "MULTI_SELECT",
+                                                Map.of("key", "equipment", "label", "Thiet bi", "inputType",
+                                                                "MULTI_SELECT",
                                                                 "required", false, "options",
                                                                 List.of("TV", "Projector", "Mic", "Conference Cam")),
                                                 Map.of("key", "approvalFlow", "label", "Can phe duyet", "inputType",
@@ -634,7 +1133,8 @@ public class DataSeeder {
                                                 Map.of("key", "serviceLevel", "label", "Muc dich vu", "inputType",
                                                                 "SELECT", "required", true, "options",
                                                                 List.of("Co ban", "Uu tien", "VIP")),
-                                                Map.of("key", "technician", "label", "Ky thuat vien", "inputType", "TEXT",
+                                                Map.of("key", "technician", "label", "Ky thuat vien", "inputType",
+                                                                "TEXT",
                                                                 "required", false)),
                                 "Ban bao hanh R2",
                                 new BigDecimal("180000"));
@@ -651,8 +1151,10 @@ public class DataSeeder {
                                 "BuildOutlined",
                                 "#531dab",
                                 List.of(
-                                                Map.of("key", "lineCode", "label", "Ma day chuyen", "inputType", "TEXT", "required", true),
-                                                Map.of("key", "shift", "label", "Ca lam", "inputType", "SELECT", "required", true, "options",
+                                                Map.of("key", "lineCode", "label", "Ma day chuyen", "inputType", "TEXT",
+                                                                "required", true),
+                                                Map.of("key", "shift", "label", "Ca lam", "inputType", "SELECT",
+                                                                "required", true, "options",
                                                                 List.of("Ca 1", "Ca 2", "Ca 3"))),
                                 "Day chuyen A - Nha may 1",
                                 new BigDecimal("1500000"));
@@ -669,8 +1171,10 @@ public class DataSeeder {
                                 "InboxOutlined",
                                 "#096dd9",
                                 List.of(
-                                                Map.of("key", "dockCode", "label", "Ma cua kho", "inputType", "TEXT", "required", true),
-                                                Map.of("key", "maxTruckWeight", "label", "Tai trong toi da", "inputType", "NUMBER", "required", false)),
+                                                Map.of("key", "dockCode", "label", "Ma cua kho", "inputType", "TEXT",
+                                                                "required", true),
+                                                Map.of("key", "maxTruckWeight", "label", "Tai trong toi da",
+                                                                "inputType", "NUMBER", "required", false)),
                                 "Dock 03 - Khu kho trung tam",
                                 new BigDecimal("420000"));
 
@@ -686,9 +1190,12 @@ public class DataSeeder {
                                 "AuditOutlined",
                                 "#cf1322",
                                 List.of(
-                                                Map.of("key", "caseType", "label", "Loai vu viec", "inputType", "SELECT", "required", true, "options",
-                                                                List.of("Dan su", "Doanh nghiep", "Lao dong", "So huu tri tue")),
-                                                Map.of("key", "consultant", "label", "Chuyen vien phu trach", "inputType", "TEXT", "required", true)),
+                                                Map.of("key", "caseType", "label", "Loai vu viec", "inputType",
+                                                                "SELECT", "required", true, "options",
+                                                                List.of("Dan su", "Doanh nghiep", "Lao dong",
+                                                                                "So huu tri tue")),
+                                                Map.of("key", "consultant", "label", "Chuyen vien phu trach",
+                                                                "inputType", "TEXT", "required", true)),
                                 "Phong tu van L1",
                                 new BigDecimal("650000"));
 
@@ -704,8 +1211,10 @@ public class DataSeeder {
                                 "ApartmentOutlined",
                                 "#08979c",
                                 List.of(
-                                                Map.of("key", "projectName", "label", "Ten du an", "inputType", "TEXT", "required", true),
-                                                Map.of("key", "propertyType", "label", "Loai bat dong san", "inputType", "SELECT", "required", true, "options",
+                                                Map.of("key", "projectName", "label", "Ten du an", "inputType", "TEXT",
+                                                                "required", true),
+                                                Map.of("key", "propertyType", "label", "Loai bat dong san", "inputType",
+                                                                "SELECT", "required", true, "options",
                                                                 List.of("Can ho", "Nha pho", "Biet thu", "Van phong"))),
                                 "Showroom Du an Riverside",
                                 new BigDecimal("500000"));
@@ -722,9 +1231,11 @@ public class DataSeeder {
                                 "CloudOutlined",
                                 "#237804",
                                 List.of(
-                                                Map.of("key", "facilityType", "label", "Loai co so", "inputType", "SELECT", "required", true, "options",
+                                                Map.of("key", "facilityType", "label", "Loai co so", "inputType",
+                                                                "SELECT", "required", true, "options",
                                                                 List.of("Nha kinh", "Kho lanh", "Khu uom")),
-                                                Map.of("key", "temperatureControl", "label", "Co dieu khien nhiet", "inputType", "BOOLEAN", "required", false)),
+                                                Map.of("key", "temperatureControl", "label", "Co dieu khien nhiet",
+                                                                "inputType", "BOOLEAN", "required", false)),
                                 "Nha kinh AG-01",
                                 new BigDecimal("360000"));
 
@@ -740,9 +1251,11 @@ public class DataSeeder {
                                 "NotificationOutlined",
                                 "#d46b08",
                                 List.of(
-                                                Map.of("key", "eventType", "label", "Loai su kien", "inputType", "SELECT", "required", true, "options",
+                                                Map.of("key", "eventType", "label", "Loai su kien", "inputType",
+                                                                "SELECT", "required", true, "options",
                                                                 List.of("Hoi nghi", "Liveshow", "Le cuoi", "Workshop")),
-                                                Map.of("key", "crewLead", "label", "To truong dieu phoi", "inputType", "TEXT", "required", false)),
+                                                Map.of("key", "crewLead", "label", "To truong dieu phoi", "inputType",
+                                                                "TEXT", "required", false)),
                                 "San khau B",
                                 new BigDecimal("980000"));
 
@@ -757,7 +1270,8 @@ public class DataSeeder {
                 for (Resource resource : resources) {
                         boolean changed = false;
                         if (resource.getImageUrl() == null || resource.getImageUrl().isBlank()) {
-                                resource.setImageUrl("https://picsum.photos/seed/" + resource.getType().toLowerCase() + "-main/1200/800");
+                                resource.setImageUrl("https://picsum.photos/seed/" + resource.getType().toLowerCase()
+                                                + "-main/1200/800");
                                 changed = true;
                         }
 
@@ -767,9 +1281,12 @@ public class DataSeeder {
                         Object galleryObj = attrs.get("imageGallery");
                         if (!(galleryObj instanceof List<?> gallery) || gallery.isEmpty()) {
                                 attrs.put("imageGallery", List.of(
-                                                "https://picsum.photos/seed/" + resource.getType().toLowerCase() + "-1/1200/800",
-                                                "https://picsum.photos/seed/" + resource.getType().toLowerCase() + "-2/1200/800",
-                                                "https://picsum.photos/seed/" + resource.getType().toLowerCase() + "-3/1200/800"));
+                                                "https://picsum.photos/seed/" + resource.getType().toLowerCase()
+                                                                + "-1/1200/800",
+                                                "https://picsum.photos/seed/" + resource.getType().toLowerCase()
+                                                                + "-2/1200/800",
+                                                "https://picsum.photos/seed/" + resource.getType().toLowerCase()
+                                                                + "-3/1200/800"));
                                 resource.setDynamicAttributes(attrs);
                                 changed = true;
                         }
@@ -791,19 +1308,24 @@ public class DataSeeder {
                         firstResourceByType.putIfAbsent(resource.getType(), resource);
                 }
 
-                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType, "CINEMA_SCREEN",
+                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
+                                "CINEMA_SCREEN",
                                 "Bắp rang bơ", "hộp", 2, "CONFIRM_REQUIRED", new BigDecimal("35000"),
                                 "https://picsum.photos/seed/material-popcorn/800/600");
-                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType, "CLINIC_ROOM",
+                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
+                                "CLINIC_ROOM",
                                 "Khẩu trang y tế", "cái", 2, "AUTO_DEDUCT", new BigDecimal("3000"),
                                 "https://picsum.photos/seed/material-mask/800/600");
-                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType, "HOTEL_SUITE",
+                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
+                                "HOTEL_SUITE",
                                 "Bộ amenities", "bộ", 1, "AUTO_DEDUCT", new BigDecimal("45000"),
                                 "https://picsum.photos/seed/material-amenities/800/600");
-                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType, "SPORT_COURT",
+                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
+                                "SPORT_COURT",
                                 "Lưới thi đấu", "bộ", 1, "CONFIRM_REQUIRED", new BigDecimal("180000"),
                                 "https://picsum.photos/seed/material-sport-net/800/600");
-                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType, "EVENT_STAGE",
+                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
+                                "EVENT_STAGE",
                                 "Micro không dây", "bộ", 1, "CONFIRM_REQUIRED", new BigDecimal("320000"),
                                 "https://picsum.photos/seed/material-wireless-mic/800/600");
 
@@ -886,7 +1408,13 @@ public class DataSeeder {
                 type.setDescription(description);
                 type.setIcon(icon);
                 type.setColor(color);
-                type.setDefaultPricingStrategy("HOURLY");
+                String strategy = "HOURLY";
+                if ("HOTEL_MODULE".equals(moduleCode)
+                                || "EVENT_MODULE".equals(moduleCode)
+                                || "TRANSPORT_MODULE".equals(moduleCode)) {
+                        strategy = "DAILY";
+                }
+                type.setDefaultPricingStrategy(strategy);
                 type.setStatus("ACTIVE");
                 type.setAttributeSchema(attributeSchema);
                 ResourceType savedType = resourceTypeRepository.save(type);
@@ -896,7 +1424,7 @@ public class DataSeeder {
                         Resource sample = new Resource(sampleResourceName, code, samplePrice);
                         sample.setOwner(owner);
                         sample.setStatus("AVAILABLE");
-                        sample.setPricingStrategy("HOURLY");
+                        sample.setPricingStrategy(strategy);
                         sample.setDescription("Tai nguyen mau cho module " + savedType.getModuleCode());
                         sample.setImageUrl("https://picsum.photos/seed/" + code.toLowerCase() + "-main/1200/800");
                         sample.setDynamicAttributes(buildSampleDynamicAttributes(code, domainGroup, moduleCode));
@@ -904,7 +1432,8 @@ public class DataSeeder {
                 }
         }
 
-        private static Map<String, Object> buildSampleDynamicAttributes(String code, String domainGroup, String moduleCode) {
+        private static Map<String, Object> buildSampleDynamicAttributes(String code, String domainGroup,
+                        String moduleCode) {
                 Map<String, Object> attributes = new HashMap<>();
                 attributes.put("domainGroup", domainGroup);
                 attributes.put("moduleCode", moduleCode);
@@ -981,7 +1510,8 @@ public class DataSeeder {
                                 attributes.put("eventType", "Hoi nghi");
                                 attributes.put("crewLead", "Pham Minh Quan");
                         }
-                        default -> attributes.put("contentSummary", "Module " + moduleCode + " san sang cho custom workflow");
+                        default -> attributes.put("contentSummary",
+                                        "Module " + moduleCode + " san sang cho custom workflow");
                 }
 
                 return attributes;
@@ -995,288 +1525,432 @@ public class DataSeeder {
 
                 // ===== THE THAO =====
                 ensureGlobalTemplate(repo, "San bong da (5 nguoi)", "SPORTS_MODULE", "SPORTS",
-                        "TrophyOutlined", "#389e0d", "HOURLY", "San bong da mini 5 vs 5, mat co nhan tao, co den",
-                        List.of(
-                                Map.of("key","surfaceType","label","Loai mat san","inputType","select","required",true,
-                                        "options",List.of("Co nhan tao","Co tu nhien","Xi mang","Dat nen")),
-                                Map.of("key","area","label","Dien tich (m2)","inputType","number","required",false),
-                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
-                                Map.of("key","capacity","label","Suc chua toi da (nguoi)","inputType","number","required",false)
-                        ));
+                                "TrophyOutlined", "#389e0d", "HOURLY",
+                                "San bong da mini 5 vs 5, mat co nhan tao, co den",
+                                List.of(
+                                                Map.of("key", "surfaceType", "label", "Loai mat san", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Co nhan tao", "Co tu nhien", "Xi mang",
+                                                                                "Dat nen")),
+                                                Map.of("key", "area", "label", "Dien tich (m2)", "inputType", "number",
+                                                                "required", false),
+                                                Map.of("key", "hasLighting", "label", "Co den chieu sang", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "capacity", "label", "Suc chua toi da (nguoi)",
+                                                                "inputType", "number", "required", false)));
                 ensureGlobalTemplate(repo, "San bong da (7 nguoi)", "SPORTS_MODULE", "SPORTS",
-                        "TrophyOutlined", "#237804", "HOURLY", "San bong da 7 vs 7, kich thuoc trung binh",
-                        List.of(
-                                Map.of("key","surfaceType","label","Loai mat san","inputType","select","required",true,
-                                        "options",List.of("Co nhan tao","Co tu nhien","Xi mang")),
-                                Map.of("key","area","label","Dien tich (m2)","inputType","number","required",false),
-                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
-                                Map.of("key","hasLocker","label","Co tu do","inputType","boolean","required",false)
-                        ));
+                                "TrophyOutlined", "#237804", "HOURLY", "San bong da 7 vs 7, kich thuoc trung binh",
+                                List.of(
+                                                Map.of("key", "surfaceType", "label", "Loai mat san", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Co nhan tao", "Co tu nhien", "Xi mang")),
+                                                Map.of("key", "area", "label", "Dien tich (m2)", "inputType", "number",
+                                                                "required", false),
+                                                Map.of("key", "hasLighting", "label", "Co den chieu sang", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasLocker", "label", "Co tu do", "inputType", "boolean",
+                                                                "required", false)));
                 ensureGlobalTemplate(repo, "San tennis", "SPORTS_MODULE", "SPORTS",
-                        "TrophyOutlined", "#52c41a", "HOURLY", "San tennis tieu chuan, nen cung hoac dat nen",
-                        List.of(
-                                Map.of("key","courtType","label","Loai nen san","inputType","select","required",true,
-                                        "options",List.of("Nen cung (Hard)","Dat nen (Clay)","Co (Grass)","Tham (Carpet)")),
-                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
-                                Map.of("key","isIndoor","label","San trong nha","inputType","boolean","required",false)
-                        ));
+                                "TrophyOutlined", "#52c41a", "HOURLY", "San tennis tieu chuan, nen cung hoac dat nen",
+                                List.of(
+                                                Map.of("key", "courtType", "label", "Loai nen san", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Nen cung (Hard)", "Dat nen (Clay)",
+                                                                                "Co (Grass)", "Tham (Carpet)")),
+                                                Map.of("key", "hasLighting", "label", "Co den chieu sang", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "isIndoor", "label", "San trong nha", "inputType",
+                                                                "boolean", "required", false)));
                 ensureGlobalTemplate(repo, "San cau long / Pickleball", "SPORTS_MODULE", "SPORTS",
-                        "TrophyOutlined", "#73d13d", "HOURLY", "San cau long tieu chuan BWWF, nen go hoac epoxy",
-                        List.of(
-                                Map.of("key","floorType","label","Loai san","inputType","select","required",true,
-                                        "options",List.of("Go","Epoxy","Be tong","Cao su")),
-                                Map.of("key","hasLighting","label","Co den chieu sang","inputType","boolean","required",false),
-                                Map.of("key","isAirCon","label","Co dieu hoa","inputType","boolean","required",false)
-                        ));
+                                "TrophyOutlined", "#73d13d", "HOURLY",
+                                "San cau long tieu chuan BWWF, nen go hoac epoxy",
+                                List.of(
+                                                Map.of("key", "floorType", "label", "Loai san", "inputType", "select",
+                                                                "required", true,
+                                                                "options", List.of("Go", "Epoxy", "Be tong", "Cao su")),
+                                                Map.of("key", "hasLighting", "label", "Co den chieu sang", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "isAirCon", "label", "Co dieu hoa", "inputType",
+                                                                "boolean", "required", false)));
                 ensureGlobalTemplate(repo, "Ho boi", "SPORTS_MODULE", "SPORTS",
-                        "TrophyOutlined", "#096dd9", "HOURLY", "Ho boi co dinh hoac ngoai troi, tinh theo gio vao cua",
-                        List.of(
-                                Map.of("key","poolType","label","Loai ho","inputType","select","required",true,
-                                        "options",List.of("Ho trong nha","Ho ngoai troi","Ho vo cuc","Ho tre em")),
-                                Map.of("key","laneCount","label","So lane boi","inputType","number","required",false),
-                                Map.of("key","depthMeter","label","Do sau (m)","inputType","number","required",false)
-                        ));
+                                "TrophyOutlined", "#096dd9", "HOURLY",
+                                "Ho boi co dinh hoac ngoai troi, tinh theo gio vao cua",
+                                List.of(
+                                                Map.of("key", "poolType", "label", "Loai ho", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Ho trong nha", "Ho ngoai troi", "Ho vo cuc",
+                                                                                "Ho tre em")),
+                                                Map.of("key", "laneCount", "label", "So lane boi", "inputType",
+                                                                "number", "required", false),
+                                                Map.of("key", "depthMeter", "label", "Do sau (m)", "inputType",
+                                                                "number", "required", false)));
 
                 // ===== LUU TRU =====
                 ensureGlobalTemplate(repo, "Phong khach san tieu chuan", "HOTEL_MODULE", "HOSPITALITY",
-                        "HomeOutlined", "#fa8c16", "DAILY", "Phong Standard, tinh gia theo dem",
-                        List.of(
-                                Map.of("key","roomClass","label","Hang phong","inputType","select","required",true,
-                                        "options",List.of("Tieu chuan","Cao cap","Hang sang")),
-                                Map.of("key","bedType","label","Loai giuong","inputType","select","required",true,
-                                        "options",List.of("Single","Double","King","Twin","Queen")),
-                                Map.of("key","maxGuest","label","So khach toi da","inputType","number","required",true),
-                                Map.of("key","hasBalcony","label","Co ban cong","inputType","boolean","required",false),
-                                Map.of("key","view","label","Huong nhin","inputType","select","required",false,
-                                        "options",List.of("Thanh pho","Bien","Nui","Ho boi","Vuon"))
-                        ));
+                                "HomeOutlined", "#fa8c16", "DAILY", "Phong Standard, tinh gia theo dem",
+                                List.of(
+                                                Map.of("key", "roomClass", "label", "Hang phong", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Tieu chuan", "Cao cap", "Hang sang")),
+                                                Map.of("key", "bedType", "label", "Loai giuong", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Single", "Double", "King", "Twin", "Queen")),
+                                                Map.of("key", "maxGuest", "label", "So khach toi da", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "hasBalcony", "label", "Co ban cong", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "view", "label", "Huong nhin", "inputType", "select",
+                                                                "required", false,
+                                                                "options", List.of("Thanh pho", "Bien", "Nui", "Ho boi",
+                                                                                "Vuon"))));
                 ensureGlobalTemplate(repo, "Phong VIP / Suite", "HOTEL_MODULE", "HOSPITALITY",
-                        "HomeOutlined", "#d46b08", "DAILY", "Phong Suite cao cap, dich vu rieng biet",
-                        List.of(
-                                Map.of("key","suiteType","label","Loai suite","inputType","select","required",true,
-                                        "options",List.of("Junior Suite","Senior Suite","Presidential Suite","Penthouse")),
-                                Map.of("key","areaSqm","label","Dien tich (m2)","inputType","number","required",false),
-                                Map.of("key","hasJacuzzi","label","Co bon tam Jacuzzi","inputType","boolean","required",false),
-                                Map.of("key","hasKitchen","label","Co bep rieng","inputType","boolean","required",false),
-                                Map.of("key","maxGuest","label","So khach toi da","inputType","number","required",true)
-                        ));
+                                "HomeOutlined", "#d46b08", "DAILY", "Phong Suite cao cap, dich vu rieng biet",
+                                List.of(
+                                                Map.of("key", "suiteType", "label", "Loai suite", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Junior Suite", "Senior Suite",
+                                                                                "Presidential Suite", "Penthouse")),
+                                                Map.of("key", "areaSqm", "label", "Dien tich (m2)", "inputType",
+                                                                "number", "required", false),
+                                                Map.of("key", "hasJacuzzi", "label", "Co bon tam Jacuzzi", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasKitchen", "label", "Co bep rieng", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "maxGuest", "label", "So khach toi da", "inputType",
+                                                                "number", "required", true)));
                 ensureGlobalTemplate(repo, "Homestay / Nha nghi", "HOTEL_MODULE", "HOSPITALITY",
-                        "HomeOutlined", "#ffc53d", "DAILY", "Homestay phong rieng, khong gian am cung",
-                        List.of(
-                                Map.of("key","roomStyle","label","Phong cach phong","inputType","select","required",false,
-                                        "options",List.of("Co dien","Hien dai","Vintage","Bohemian","Minimalist")),
-                                Map.of("key","maxGuest","label","So khach toi da","inputType","number","required",true),
-                                Map.of("key","hasBreakfast","label","Co bua sang","inputType","boolean","required",false),
-                                Map.of("key","hasPetFriendly","label","Cho mang thu cung","inputType","boolean","required",false)
-                        ));
+                                "HomeOutlined", "#ffc53d", "DAILY", "Homestay phong rieng, khong gian am cung",
+                                List.of(
+                                                Map.of("key", "roomStyle", "label", "Phong cach phong", "inputType",
+                                                                "select", "required", false,
+                                                                "options",
+                                                                List.of("Co dien", "Hien dai", "Vintage", "Bohemian",
+                                                                                "Minimalist")),
+                                                Map.of("key", "maxGuest", "label", "So khach toi da", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "hasBreakfast", "label", "Co bua sang", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasPetFriendly", "label", "Cho mang thu cung",
+                                                                "inputType", "boolean", "required", false)));
 
                 // ===== Y TE =====
                 ensureGlobalTemplate(repo, "Phong kham chuyen khoa", "CLINIC_MODULE", "HEALTHCARE",
-                        "MedicineBoxOutlined", "#13c2c2", "HOURLY", "Phong kham theo lich bac si chuyen khoa",
-                        List.of(
-                                Map.of("key","specialty","label","Chuyen khoa","inputType","select","required",true,
-                                        "options",List.of("Noi","Ngoai","Nhi","Da lieu","Tai mui hong","Rang ham mat","San phu khoa","Mat","Tim mach")),
-                                Map.of("key","doctorName","label","Bac si phu trach","inputType","text","required",true),
-                                Map.of("key","durationMinutes","label","Thoi luong kham (phut)","inputType","number","required",false)
-                        ));
+                                "MedicineBoxOutlined", "#13c2c2", "HOURLY", "Phong kham theo lich bac si chuyen khoa",
+                                List.of(
+                                                Map.of("key", "specialty", "label", "Chuyen khoa", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Noi", "Ngoai", "Nhi", "Da lieu",
+                                                                                "Tai mui hong", "Rang ham mat",
+                                                                                "San phu khoa", "Mat", "Tim mach")),
+                                                Map.of("key", "doctorName", "label", "Bac si phu trach", "inputType",
+                                                                "text", "required", true),
+                                                Map.of("key", "durationMinutes", "label", "Thoi luong kham (phut)",
+                                                                "inputType", "number", "required", false)));
                 ensureGlobalTemplate(repo, "Phong vat ly tri lieu", "CLINIC_MODULE", "HEALTHCARE",
-                        "MedicineBoxOutlined", "#08979c", "HOURLY", "Phong vat ly tri lieu, phuc hoi chuc nang",
-                        List.of(
-                                Map.of("key","therapyType","label","Loai tri lieu","inputType","select","required",true,
-                                        "options",List.of("Vat ly tri lieu","Phuc hoi chuc nang","Tri lieu ngon ngu","Cham cuu")),
-                                Map.of("key","therapistName","label","Ky thuat vien","inputType","text","required",true),
-                                Map.of("key","durationMinutes","label","Thoi luong (phut)","inputType","number","required",true)
-                        ));
+                                "MedicineBoxOutlined", "#08979c", "HOURLY", "Phong vat ly tri lieu, phuc hoi chuc nang",
+                                List.of(
+                                                Map.of("key", "therapyType", "label", "Loai tri lieu", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Vat ly tri lieu", "Phuc hoi chuc nang",
+                                                                                "Tri lieu ngon ngu", "Cham cuu")),
+                                                Map.of("key", "therapistName", "label", "Ky thuat vien", "inputType",
+                                                                "text", "required", true),
+                                                Map.of("key", "durationMinutes", "label", "Thoi luong (phut)",
+                                                                "inputType", "number", "required", true)));
                 ensureGlobalTemplate(repo, "Phong xet nghiem / Chup chieu", "CLINIC_MODULE", "HEALTHCARE",
-                        "MedicineBoxOutlined", "#36cfc9", "HOURLY", "Phong xet nghiem mau, nuoc tieu, sieu am, X-quang",
-                        List.of(
-                                Map.of("key","serviceType","label","Loai dich vu","inputType","select","required",true,
-                                        "options",List.of("Xet nghiem mau","Nuoc tieu","Sieu am","X-quang","CT Scan","MRI")),
-                                Map.of("key","technicianName","label","Ky thuat vien","inputType","text","required",false),
-                                Map.of("key","resultTimeHours","label","Tra ket qua sau (gio)","inputType","number","required",false)
-                        ));
+                                "MedicineBoxOutlined", "#36cfc9", "HOURLY",
+                                "Phong xet nghiem mau, nuoc tieu, sieu am, X-quang",
+                                List.of(
+                                                Map.of("key", "serviceType", "label", "Loai dich vu", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Xet nghiem mau", "Nuoc tieu", "Sieu am",
+                                                                                "X-quang", "CT Scan", "MRI")),
+                                                Map.of("key", "technicianName", "label", "Ky thuat vien", "inputType",
+                                                                "text", "required", false),
+                                                Map.of("key", "resultTimeHours", "label", "Tra ket qua sau (gio)",
+                                                                "inputType", "number", "required", false)));
 
                 // ===== DICH VU CA NHAN =====
                 ensureGlobalTemplate(repo, "Phong spa / Massage", "SPA_MODULE", "PERSONAL_SERVICE",
-                        "SkinOutlined", "#eb2f96", "HOURLY", "Phong spa, massage thu gian, cham soc da",
-                        List.of(
-                                Map.of("key","serviceType","label","Loai dich vu","inputType","select","required",true,
-                                        "options",List.of("Massage toan than","Massage mat","Cham soc da","Xong hoi","Dep mat na","Tay te bao chet")),
-                                Map.of("key","therapist","label","Ky thuat vien","inputType","text","required",false),
-                                Map.of("key","durationMinutes","label","Thoi luong (phut)","inputType","number","required",true)
-                        ));
+                                "SkinOutlined", "#eb2f96", "HOURLY", "Phong spa, massage thu gian, cham soc da",
+                                List.of(
+                                                Map.of("key", "serviceType", "label", "Loai dich vu", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Massage toan than", "Massage mat",
+                                                                                "Cham soc da", "Xong hoi", "Dep mat na",
+                                                                                "Tay te bao chet")),
+                                                Map.of("key", "therapist", "label", "Ky thuat vien", "inputType",
+                                                                "text", "required", false),
+                                                Map.of("key", "durationMinutes", "label", "Thoi luong (phut)",
+                                                                "inputType", "number", "required", true)));
                 ensureGlobalTemplate(repo, "Ghe cat toc / Salon", "SPA_MODULE", "PERSONAL_SERVICE",
-                        "SkinOutlined", "#c41d7f", "HOURLY", "Ghe cat toc nam nu, dich vu toc chuyen nghiep",
-                        List.of(
-                                Map.of("key","serviceType","label","Dich vu","inputType","select","required",true,
-                                        "options",List.of("Cat toc","Uon","Nhuom","Phuc hoi toc","Goi dau","Duong toc")),
-                                Map.of("key","stylistName","label","Tho cat","inputType","text","required",false),
-                                Map.of("key","gender","label","Danh cho","inputType","select","required",false,
-                                        "options",List.of("Nam","Nu","Tre em","Tat ca"))
-                        ));
+                                "SkinOutlined", "#c41d7f", "HOURLY", "Ghe cat toc nam nu, dich vu toc chuyen nghiep",
+                                List.of(
+                                                Map.of("key", "serviceType", "label", "Dich vu", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Cat toc", "Uon", "Nhuom", "Phuc hoi toc",
+                                                                                "Goi dau", "Duong toc")),
+                                                Map.of("key", "stylistName", "label", "Tho cat", "inputType", "text",
+                                                                "required", false),
+                                                Map.of("key", "gender", "label", "Danh cho", "inputType", "select",
+                                                                "required", false,
+                                                                "options", List.of("Nam", "Nu", "Tre em", "Tat ca"))));
                 ensureGlobalTemplate(repo, "Giuong nail / Lam dep", "SPA_MODULE", "PERSONAL_SERVICE",
-                        "SkinOutlined", "#9e1068", "HOURLY", "Nail, mi, long may, cham soc tay chan",
-                        List.of(
-                                Map.of("key","serviceType","label","Dich vu","inputType","select","required",true,
-                                        "options",List.of("Nail tay","Nail chan","Lam mi","Tao long may","Dap gel","Ve nail")),
-                                Map.of("key","artistName","label","Tho nail/mi","inputType","text","required",false),
-                                Map.of("key","durationMinutes","label","Thoi luong uoc tinh (phut)","inputType","number","required",false)
-                        ));
+                                "SkinOutlined", "#9e1068", "HOURLY", "Nail, mi, long may, cham soc tay chan",
+                                List.of(
+                                                Map.of("key", "serviceType", "label", "Dich vu", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Nail tay", "Nail chan", "Lam mi",
+                                                                                "Tao long may", "Dap gel", "Ve nail")),
+                                                Map.of("key", "artistName", "label", "Tho nail/mi", "inputType", "text",
+                                                                "required", false),
+                                                Map.of("key", "durationMinutes", "label", "Thoi luong uoc tinh (phut)",
+                                                                "inputType", "number", "required", false)));
 
                 // ===== GIAO DUC =====
                 ensureGlobalTemplate(repo, "Phong hoc / Lop dao tao", "EDU_MODULE", "EDUCATION",
-                        "ReadOutlined", "#faad14", "HOURLY", "Phong hoc nhom hoac 1-1, co bang, may tinh",
-                        List.of(
-                                Map.of("key","capacity","label","Suc chua (hoc vien)","inputType","number","required",true),
-                                Map.of("key","subject","label","Mon hoc / Khoa hoc","inputType","text","required",false),
-                                Map.of("key","level","label","Cap do","inputType","select","required",false,
-                                        "options",List.of("Co ban","Trung cap","Nang cao","Luyen thi")),
-                                Map.of("key","hasProjector","label","Co may chieu","inputType","boolean","required",false),
-                                Map.of("key","hasRecording","label","Co quay/ghi am","inputType","boolean","required",false)
-                        ));
+                                "ReadOutlined", "#faad14", "HOURLY", "Phong hoc nhom hoac 1-1, co bang, may tinh",
+                                List.of(
+                                                Map.of("key", "capacity", "label", "Suc chua (hoc vien)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "subject", "label", "Mon hoc / Khoa hoc", "inputType",
+                                                                "text", "required", false),
+                                                Map.of("key", "level", "label", "Cap do", "inputType", "select",
+                                                                "required", false,
+                                                                "options",
+                                                                List.of("Co ban", "Trung cap", "Nang cao",
+                                                                                "Luyen thi")),
+                                                Map.of("key", "hasProjector", "label", "Co may chieu", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasRecording", "label", "Co quay/ghi am", "inputType",
+                                                                "boolean", "required", false)));
                 ensureGlobalTemplate(repo, "Phong hoc nhac / Studio am nhac", "EDU_MODULE", "EDUCATION",
-                        "ReadOutlined", "#d48806", "HOURLY", "Phong luyen nhac ca nhan hoac nhom nho",
-                        List.of(
-                                Map.of("key","instrument","label","Nhac cu","inputType","select","required",false,
-                                        "options",List.of("Piano","Guitar","Violin","Trong","Kho co tong hop","Thanh nhac")),
-                                Map.of("key","isSoundproof","label","Co cach am","inputType","boolean","required",false),
-                                Map.of("key","hasRecordingEquip","label","Co thiet bi thu am","inputType","boolean","required",false),
-                                Map.of("key","teacherName","label","Giao vien","inputType","text","required",false)
-                        ));
+                                "ReadOutlined", "#d48806", "HOURLY", "Phong luyen nhac ca nhan hoac nhom nho",
+                                List.of(
+                                                Map.of("key", "instrument", "label", "Nhac cu", "inputType", "select",
+                                                                "required", false,
+                                                                "options",
+                                                                List.of("Piano", "Guitar", "Violin", "Trong",
+                                                                                "Kho co tong hop", "Thanh nhac")),
+                                                Map.of("key", "isSoundproof", "label", "Co cach am", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasRecordingEquip", "label", "Co thiet bi thu am",
+                                                                "inputType", "boolean", "required", false),
+                                                Map.of("key", "teacherName", "label", "Giao vien", "inputType", "text",
+                                                                "required", false)));
                 ensureGlobalTemplate(repo, "Phong may tinh / Lab", "EDU_MODULE", "EDUCATION",
-                        "ReadOutlined", "#a87b00", "HOURLY", "Phong may tinh thuc hanh, lap trinh, do hoa",
-                        List.of(
-                                Map.of("key","capacity","label","So may (ban)","inputType","number","required",true),
-                                Map.of("key","softwareList","label","Phan mem cai san","inputType","text","required",false),
-                                Map.of("key","hasInternet","label","Co Internet","inputType","boolean","required",false),
-                                Map.of("key","osType","label","He dieu hanh","inputType","select","required",false,
-                                        "options",List.of("Windows","macOS","Linux","Dual-boot"))
-                        ));
+                                "ReadOutlined", "#a87b00", "HOURLY", "Phong may tinh thuc hanh, lap trinh, do hoa",
+                                List.of(
+                                                Map.of("key", "capacity", "label", "So may (ban)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "softwareList", "label", "Phan mem cai san", "inputType",
+                                                                "text", "required", false),
+                                                Map.of("key", "hasInternet", "label", "Co Internet", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "osType", "label", "He dieu hanh", "inputType", "select",
+                                                                "required", false,
+                                                                "options",
+                                                                List.of("Windows", "macOS", "Linux", "Dual-boot"))));
 
                 // ===== DOANH NGHIEP =====
                 ensureGlobalTemplate(repo, "Phong hop / Meeting room", "ENTERPRISE_MODULE", "CORPORATE",
-                        "TeamOutlined", "#597ef7", "HOURLY", "Phong hop van phong, co may chieu, bang trang",
-                        List.of(
-                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
-                                Map.of("key","equipment","label","Thiet bi","inputType","multi_select","required",false,
-                                        "options",List.of("TV","Projector","Mic","Conference Cam","Whiteboard","Flip Chart")),
-                                Map.of("key","hasVideoConference","label","Ho tro video call","inputType","boolean","required",false),
-                                Map.of("key","approvalRequired","label","Can phe duyet","inputType","boolean","required",false)
-                        ));
+                                "TeamOutlined", "#597ef7", "HOURLY", "Phong hop van phong, co may chieu, bang trang",
+                                List.of(
+                                                Map.of("key", "capacity", "label", "Suc chua (nguoi)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "equipment", "label", "Thiet bi", "inputType",
+                                                                "multi_select", "required", false,
+                                                                "options",
+                                                                List.of("TV", "Projector", "Mic", "Conference Cam",
+                                                                                "Whiteboard", "Flip Chart")),
+                                                Map.of("key", "hasVideoConference", "label", "Ho tro video call",
+                                                                "inputType", "boolean", "required", false),
+                                                Map.of("key", "approvalRequired", "label", "Can phe duyet", "inputType",
+                                                                "boolean", "required", false)));
                 ensureGlobalTemplate(repo, "Ban lam viec / Hot desk", "ENTERPRISE_MODULE", "CORPORATE",
-                        "TeamOutlined", "#2f54eb", "HOURLY", "Ban lam viec co dinh hoac hot desk coworking",
-                        List.of(
-                                Map.of("key","deskType","label","Loai ban","inputType","select","required",true,
-                                        "options",List.of("Hot desk","Dedicated desk","Private office","Booth rieng")),
-                                Map.of("key","hasMonitor","label","Co man hinh rieng","inputType","boolean","required",false),
-                                Map.of("key","hasLocker","label","Co tu khoa","inputType","boolean","required",false),
-                                Map.of("key","floor","label","Lầu / Khu vuc","inputType","text","required",false)
-                        ));
+                                "TeamOutlined", "#2f54eb", "HOURLY", "Ban lam viec co dinh hoac hot desk coworking",
+                                List.of(
+                                                Map.of("key", "deskType", "label", "Loai ban", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Hot desk", "Dedicated desk", "Private office",
+                                                                                "Booth rieng")),
+                                                Map.of("key", "hasMonitor", "label", "Co man hinh rieng", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasLocker", "label", "Co tu khoa", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "floor", "label", "Lầu / Khu vuc", "inputType", "text",
+                                                                "required", false)));
                 ensureGlobalTemplate(repo, "Phong brainstorm / Sang tao", "ENTERPRISE_MODULE", "CORPORATE",
-                        "TeamOutlined", "#1d39c4", "HOURLY", "Phong nho thoai mai, bang trang nhieu, ghe sofa",
-                        List.of(
-                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
-                                Map.of("key","hasWhiteboard","label","So bang trang","inputType","number","required",false),
-                                Map.of("key","atmosphere","label","Khong gian","inputType","select","required",false,
-                                        "options",List.of("Nang dong","Yen tinh","Mo","Co cam hung"))
-                        ));
+                                "TeamOutlined", "#1d39c4", "HOURLY", "Phong nho thoai mai, bang trang nhieu, ghe sofa",
+                                List.of(
+                                                Map.of("key", "capacity", "label", "Suc chua (nguoi)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "hasWhiteboard", "label", "So bang trang", "inputType",
+                                                                "number", "required", false),
+                                                Map.of("key", "atmosphere", "label", "Khong gian", "inputType",
+                                                                "select", "required", false,
+                                                                "options", List.of("Nang dong", "Yen tinh", "Mo",
+                                                                                "Co cam hung"))));
 
                 // ===== SU KIEN =====
                 ensureGlobalTemplate(repo, "Hoi truong / San khau su kien", "EVENT_MODULE", "EVENTS",
-                        "StarOutlined", "#d4380d", "DAILY", "Hoi truong lon, am thanh anh sang chuyen nghiep",
-                        List.of(
-                                Map.of("key","eventType","label","Loai su kien","inputType","select","required",true,
-                                        "options",List.of("Hoi nghi","Liveshow","Le cuoi","Workshop","Nhac song","Hoi thao","Trien lam")),
-                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
-                                Map.of("key","hasSoundSystem","label","He thong am thanh","inputType","boolean","required",false),
-                                Map.of("key","hasLighting","label","Den san khau","inputType","boolean","required",false)
-                        ));
+                                "StarOutlined", "#d4380d", "DAILY", "Hoi truong lon, am thanh anh sang chuyen nghiep",
+                                List.of(
+                                                Map.of("key", "eventType", "label", "Loai su kien", "inputType",
+                                                                "select", "required", true,
+                                                                "options",
+                                                                List.of("Hoi nghi", "Liveshow", "Le cuoi", "Workshop",
+                                                                                "Nhac song", "Hoi thao", "Trien lam")),
+                                                Map.of("key", "capacity", "label", "Suc chua (nguoi)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "hasSoundSystem", "label", "He thong am thanh",
+                                                                "inputType", "boolean", "required", false),
+                                                Map.of("key", "hasLighting", "label", "Den san khau", "inputType",
+                                                                "boolean", "required", false)));
                 ensureGlobalTemplate(repo, "Phong tiec / Banquet Hall", "EVENT_MODULE", "EVENTS",
-                        "StarOutlined", "#a8071a", "DAILY", "Phong tiec cuoi, sinh nhat, tiec cong ty",
-                        List.of(
-                                Map.of("key","partyType","label","Loai tiec","inputType","select","required",true,
-                                        "options",List.of("Tiec cuoi","Sinh nhat","Tiec cong ty","Tiec thoi noi","Ky niem")),
-                                Map.of("key","capacity","label","Suc chua (khach)","inputType","number","required",true),
-                                Map.of("key","hasDecoration","label","Bao gom trang tri","inputType","boolean","required",false),
-                                Map.of("key","hasCatering","label","Co dich vu an uong","inputType","boolean","required",false)
-                        ));
+                                "StarOutlined", "#a8071a", "DAILY", "Phong tiec cuoi, sinh nhat, tiec cong ty",
+                                List.of(
+                                                Map.of("key", "partyType", "label", "Loai tiec", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Tiec cuoi", "Sinh nhat", "Tiec cong ty",
+                                                                                "Tiec thoi noi", "Ky niem")),
+                                                Map.of("key", "capacity", "label", "Suc chua (khach)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "hasDecoration", "label", "Bao gom trang tri",
+                                                                "inputType", "boolean", "required", false),
+                                                Map.of("key", "hasCatering", "label", "Co dich vu an uong", "inputType",
+                                                                "boolean", "required", false)));
                 ensureGlobalTemplate(repo, "Phong trien lam / Exhibition", "EVENT_MODULE", "EVENTS",
-                        "StarOutlined", "#cf1322", "DAILY", "Phong trung bay san pham, trien lam nghe thuat",
-                        List.of(
-                                Map.of("key","areaSqm","label","Dien tich (m2)","inputType","number","required",true),
-                                Map.of("key","hasVitrine","label","Co tu trung bay","inputType","boolean","required",false),
-                                Map.of("key","hasProjection","label","Co man chieu","inputType","boolean","required",false),
-                                Map.of("key","exhibitType","label","Loai trung bay","inputType","select","required",false,
-                                        "options",List.of("San pham thuong mai","Nghe thuat","Bao tang","Cong nghe"))
-                        ));
+                                "StarOutlined", "#cf1322", "DAILY", "Phong trung bay san pham, trien lam nghe thuat",
+                                List.of(
+                                                Map.of("key", "areaSqm", "label", "Dien tich (m2)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "hasVitrine", "label", "Co tu trung bay", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasProjection", "label", "Co man chieu", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "exhibitType", "label", "Loai trung bay", "inputType",
+                                                                "select", "required", false,
+                                                                "options", List.of("San pham thuong mai", "Nghe thuat",
+                                                                                "Bao tang", "Cong nghe"))));
 
                 // ===== DU LICH & VAN CHUYEN =====
                 ensureGlobalTemplate(repo, "Xe du lich / Dua don", "TRANSPORT_MODULE", "TRAVEL_TRANSPORT",
-                        "CarOutlined", "#fa8c16", "DAILY", "Xe cho khach, dua don san bay, theo ngay",
-                        List.of(
-                                Map.of("key","vehicleType","label","Loai xe","inputType","select","required",true,
-                                        "options",List.of("4 cho","7 cho","16 cho","29 cho","45 cho")),
-                                Map.of("key","route","label","Tuyen duong / Diem den","inputType","text","required",true),
-                                Map.of("key","driverName","label","Tai xe","inputType","text","required",false),
-                                Map.of("key","hasAC","label","Co dieu hoa","inputType","boolean","required",false)
-                        ));
+                                "CarOutlined", "#fa8c16", "DAILY", "Xe cho khach, dua don san bay, theo ngay",
+                                List.of(
+                                                Map.of("key", "vehicleType", "label", "Loai xe", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("4 cho", "7 cho", "16 cho", "29 cho",
+                                                                                "45 cho")),
+                                                Map.of("key", "route", "label", "Tuyen duong / Diem den", "inputType",
+                                                                "text", "required", true),
+                                                Map.of("key", "driverName", "label", "Tai xe", "inputType", "text",
+                                                                "required", false),
+                                                Map.of("key", "hasAC", "label", "Co dieu hoa", "inputType", "boolean",
+                                                                "required", false)));
                 ensureGlobalTemplate(repo, "Xe may / Xe dap cho thue", "TRANSPORT_MODULE", "TRAVEL_TRANSPORT",
-                        "CarOutlined", "#d46b08", "DAILY", "Cho thue xe may, xe dap du lich theo ngay",
-                        List.of(
-                                Map.of("key","vehicleType","label","Loai xe","inputType","select","required",true,
-                                        "options",List.of("Xe may so","Xe may tay ga","Xe dap the thao","Xe dap dien")),
-                                Map.of("key","brand","label","Hang xe","inputType","text","required",false),
-                                Map.of("key","requiresDeposit","label","Yeu cau dat coc","inputType","boolean","required",false),
-                                Map.of("key","requiresLicense","label","Can bang lai xe","inputType","boolean","required",false)
-                        ));
+                                "CarOutlined", "#d46b08", "DAILY", "Cho thue xe may, xe dap du lich theo ngay",
+                                List.of(
+                                                Map.of("key", "vehicleType", "label", "Loai xe", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Xe may so", "Xe may tay ga", "Xe dap the thao",
+                                                                                "Xe dap dien")),
+                                                Map.of("key", "brand", "label", "Hang xe", "inputType", "text",
+                                                                "required", false),
+                                                Map.of("key", "requiresDeposit", "label", "Yeu cau dat coc",
+                                                                "inputType", "boolean", "required", false),
+                                                Map.of("key", "requiresLicense", "label", "Can bang lai xe",
+                                                                "inputType", "boolean", "required", false)));
 
                 // ===== GIAI TRI =====
                 ensureGlobalTemplate(repo, "Phong karaoke", null, "ENTERTAINMENT",
-                        "CustomerServiceOutlined", "#1677ff", "HOURLY", "Phong karaoke gia dinh, phong VIP, phong cho nhom",
-                        List.of(
-                                Map.of("key","roomType","label","Loai phong","inputType","select","required",true,
-                                        "options",List.of("Phong nho (2-4 nguoi)","Phong vua (5-8 nguoi)","Phong lon (9-15 nguoi)","Phong VIP")),
-                                Map.of("key","systemBrand","label","He thong karaoke","inputType","text","required",false),
-                                Map.of("key","hasFoodService","label","Co dich vu do an","inputType","boolean","required",false)
-                        ));
+                                "CustomerServiceOutlined", "#1677ff", "HOURLY",
+                                "Phong karaoke gia dinh, phong VIP, phong cho nhom",
+                                List.of(
+                                                Map.of("key", "roomType", "label", "Loai phong", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Phong nho (2-4 nguoi)",
+                                                                                "Phong vua (5-8 nguoi)",
+                                                                                "Phong lon (9-15 nguoi)", "Phong VIP")),
+                                                Map.of("key", "systemBrand", "label", "He thong karaoke", "inputType",
+                                                                "text", "required", false),
+                                                Map.of("key", "hasFoodService", "label", "Co dich vu do an",
+                                                                "inputType", "boolean", "required", false)));
                 ensureGlobalTemplate(repo, "Phong game / Internet", null, "ENTERTAINMENT",
-                        "CustomerServiceOutlined", "#0958d9", "HOURLY", "May choi game, may tinh co hinh suat cao",
-                        List.of(
-                                Map.of("key","pcType","label","Cau hinh may","inputType","select","required",true,
-                                        "options",List.of("May thuong","May gaming cao cap","PlayStation","Xbox","VR Room")),
-                                Map.of("key","hasHeadset","label","Co tai nghe","inputType","boolean","required",false),
-                                Map.of("key","internetSpeed","label","Toc do mang (Mbps)","inputType","number","required",false)
-                        ));
+                                "CustomerServiceOutlined", "#0958d9", "HOURLY",
+                                "May choi game, may tinh co hinh suat cao",
+                                List.of(
+                                                Map.of("key", "pcType", "label", "Cau hinh may", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("May thuong", "May gaming cao cap",
+                                                                                "PlayStation", "Xbox", "VR Room")),
+                                                Map.of("key", "hasHeadset", "label", "Co tai nghe", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "internetSpeed", "label", "Toc do mang (Mbps)",
+                                                                "inputType", "number", "required", false)));
                 ensureGlobalTemplate(repo, "Ban billiard / Bi-a", null, "ENTERTAINMENT",
-                        "CustomerServiceOutlined", "#003eb3", "HOURLY", "Ban bi-a tiêu chuan 9-foot hoac pool",
-                        List.of(
-                                Map.of("key","tableType","label","Loai ban","inputType","select","required",true,
-                                        "options",List.of("Pool (9 foot)","Snooker (12 foot)","Carom","Mini pool")),
-                                Map.of("key","condition","label","Tinh trang ban","inputType","select","required",false,
-                                        "options",List.of("Moi","Tot","Trung binh")),
-                                Map.of("key","includeCue","label","Co gay bi kem","inputType","boolean","required",false)
-                        ));
+                                "CustomerServiceOutlined", "#003eb3", "HOURLY", "Ban bi-a tiêu chuan 9-foot hoac pool",
+                                List.of(
+                                                Map.of("key", "tableType", "label", "Loai ban", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Pool (9 foot)", "Snooker (12 foot)", "Carom",
+                                                                                "Mini pool")),
+                                                Map.of("key", "condition", "label", "Tinh trang ban", "inputType",
+                                                                "select", "required", false,
+                                                                "options", List.of("Moi", "Tot", "Trung binh")),
+                                                Map.of("key", "includeCue", "label", "Co gay bi kem", "inputType",
+                                                                "boolean", "required", false)));
 
                 // ===== AN UONG =====
                 ensureGlobalTemplate(repo, "Ban an / Phong an nha hang", null, "FOOD_BEVERAGE",
-                        "CoffeeOutlined", "#c41d7f", "HOURLY", "Ban an nha hang, tinh phi giu cho theo gio",
-                        List.of(
-                                Map.of("key","tableType","label","Loai ban","inputType","select","required",true,
-                                        "options",List.of("Ban doi","Ban nhom 4","Ban nhom 6","Ban tron","Ban ngoai troi")),
-                                Map.of("key","area","label","Khu vuc","inputType","select","required",false,
-                                        "options",List.of("Trong nha","Ngoai troi","Co dieu hoa","Tang 2","Phong VIP")),
-                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true)
-                        ));
+                                "CoffeeOutlined", "#c41d7f", "HOURLY", "Ban an nha hang, tinh phi giu cho theo gio",
+                                List.of(
+                                                Map.of("key", "tableType", "label", "Loai ban", "inputType", "select",
+                                                                "required", true,
+                                                                "options",
+                                                                List.of("Ban doi", "Ban nhom 4", "Ban nhom 6",
+                                                                                "Ban tron", "Ban ngoai troi")),
+                                                Map.of("key", "area", "label", "Khu vuc", "inputType", "select",
+                                                                "required", false,
+                                                                "options",
+                                                                List.of("Trong nha", "Ngoai troi", "Co dieu hoa",
+                                                                                "Tang 2", "Phong VIP")),
+                                                Map.of("key", "capacity", "label", "Suc chua (nguoi)", "inputType",
+                                                                "number", "required", true)));
                 ensureGlobalTemplate(repo, "Phong VIP nha hang / Tiec rieng", null, "FOOD_BEVERAGE",
-                        "CoffeeOutlined", "#9e165f", "HOURLY", "Phong an rieng biet, tiec gia dinh, hop mat",
-                        List.of(
-                                Map.of("key","capacity","label","Suc chua (nguoi)","inputType","number","required",true),
-                                Map.of("key","hasAV","label","Co man chieu / TV","inputType","boolean","required",false),
-                                Map.of("key","hasKaraoke","label","Co karaoke","inputType","boolean","required",false),
-                                Map.of("key","minimumOrder","label","Order toi thieu (VND)","inputType","number","required",false)
-                        ));
+                                "CoffeeOutlined", "#9e165f", "HOURLY", "Phong an rieng biet, tiec gia dinh, hop mat",
+                                List.of(
+                                                Map.of("key", "capacity", "label", "Suc chua (nguoi)", "inputType",
+                                                                "number", "required", true),
+                                                Map.of("key", "hasAV", "label", "Co man chieu / TV", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "hasKaraoke", "label", "Co karaoke", "inputType",
+                                                                "boolean", "required", false),
+                                                Map.of("key", "minimumOrder", "label", "Order toi thieu (VND)",
+                                                                "inputType", "number", "required", false)));
 
-                System.out.println("Hoan tat seed - Hien co " + repo.findByIsGlobalTrue().size() + " global templates.");
+                System.out.println(
+                                "Hoan tat seed - Hien co " + repo.findByIsGlobalTrue().size() + " global templates.");
         }
 
         private void ensureGlobalTemplate(
@@ -1285,7 +1959,8 @@ public class DataSeeder {
                         String icon, String color, String pricingStrategy,
                         String description, List<Map<String, Object>> schema) {
                 if (!repo.existsByNameAndIsGlobalTrue(name)) {
-                        com.booking.entity.ResourceTypeTemplate t = new com.booking.entity.ResourceTypeTemplate(name, moduleCode, domainGroup);
+                        com.booking.entity.ResourceTypeTemplate t = new com.booking.entity.ResourceTypeTemplate(name,
+                                        moduleCode, domainGroup);
                         t.setIcon(icon);
                         t.setColor(color);
                         t.setDefaultPricingStrategy(pricingStrategy);

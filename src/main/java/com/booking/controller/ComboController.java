@@ -41,8 +41,11 @@ public class ComboController {
     @GetMapping("/applicable")
     public ResponseEntity<List<Combo>> getApplicableCombos(
             @RequestParam String resourceType,
-            @RequestParam BigDecimal bookingAmount) {
-        return ResponseEntity.ok(comboService.getApplicableCombos(resourceType, bookingAmount));
+            @RequestParam BigDecimal bookingAmount,
+            @RequestParam(required = false) Integer durationMinutes,
+            @RequestParam(required = false) Integer quantity) {
+        return ResponseEntity
+                .ok(comboService.getApplicableCombos(resourceType, bookingAmount, durationMinutes, quantity));
     }
 
     /**

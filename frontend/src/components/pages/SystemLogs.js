@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     Card, Table, Tag, Space, Select, Button, Row, Col,
-    Typography, Statistic, Badge, Tooltip, message
+    Typography, Statistic, Badge, Tooltip, message, Input, DatePicker
 } from 'antd';
 import {
     ReloadOutlined, MailOutlined, DatabaseOutlined, BarChartOutlined,
@@ -24,6 +24,10 @@ const SystemLogs = () => {
     const [loading, setLoading] = useState(false);
     const [filterType, setFilterType] = useState('all');
     const [filterActorRole, setFilterActorRole] = useState('all');
+    const [filterStatus, setFilterStatus] = useState('all');
+    const [filterEvent, setFilterEvent] = useState('all');
+    const [keyword, setKeyword] = useState('');
+    const [summaryDate, setSummaryDate] = useState(dayjs());
 
     const getLogTimestamp = useCallback((log) => log?.timestamp || log?.createdAt || null, []);
     const getActorRole = useCallback((log) => log?.actorRole || log?.details?.actorRole || 'SYSTEM', []);
@@ -48,6 +52,18 @@ const SystemLogs = () => {
             icon: <BarChartOutlined />,
             color: '#722ed1',
             description: 'Ghi nhận thống kê, báo cáo'
+        },
+        BOOKING: {
+            label: 'Đặt lịch',
+            icon: <ClockCircleOutlined />,
+            color: '#13c2c2',
+            description: 'Hành động tạo/xác nhận/hủy/hoàn thành booking'
+        },
+        PAYMENT: {
+            label: 'Thanh toán',
+            icon: <MailOutlined />,
+            color: '#fa8c16',
+            description: 'Tạo giao dịch và cập nhật trạng thái thanh toán'
         },
     };
 
@@ -74,8 +90,58 @@ const SystemLogs = () => {
     const filteredLogs = (logs || []).filter((log) => {
         const matchType = filterType === 'all' || log.type === filterType;
         const matchRole = filterActorRole === 'all' || getActorRole(log) === filterActorRole;
-        return matchType && matchRole;
+        const matchStatus = filterStatus === 'all' || String(log.status || '').toUpperCase() === filterStatus;
+        const matchEvent = filterEvent === 'all' || String(log.event || '') === filterEvent;
+        const key = keyword.trim().toLowerCase();
+        const matchKeyword = !key || [
+            log.message,
+            log.event,
+            log.type,
+            log.observer,
+            getActorUsername(log),
+            getActorRole(log),
+            String(log.bookingId || ''),
+        ].some((v) => String(v || '').toLowerCase().includes(key));
+        return matchType && matchRole && matchStatus && matchEvent && matchKeyword;
     });
+
+    const eventOptions = Array.from(new Set((logs || []).map((l) => l?.event).filter(Boolean))).sort();
+
+    const dailySummary = useMemo(() => {
+        const dayLogs = filteredLogs.filter((log) => {
+            const ts = getLogTimestamp(log);
+            return ts ? dayjs(ts).isSame(summaryDate, 'day') : false;
+        });
+
+        const actorMap = new Map();
+        const eventMap = new Map();
+
+        dayLogs.forEach((log) => {
+            const actor = getActorUsername(log);
+            actorMap.set(actor, (actorMap.get(actor) || 0) + 1);
+
+            const evt = log?.event || 'UNKNOWN';
+            eventMap.set(evt, (eventMap.get(evt) || 0) + 1);
+        });
+
+        const topActors = Array.from(actorMap.entries())
+            .map(([name, count]) => ({ key: name, name, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 8);
+
+        const topEvents = Array.from(eventMap.entries())
+            .map(([event, count]) => ({ key: event, event, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 8);
+
+        return {
+            total: dayLogs.length,
+            success: dayLogs.filter((l) => String(l?.status || '').toUpperCase() === 'SUCCESS').length,
+            failed: dayLogs.filter((l) => String(l?.status || '').toUpperCase() === 'FAILED').length,
+            topActors,
+            topEvents,
+        };
+    }, [filteredLogs, getActorUsername, getLogTimestamp, summaryDate]);
 
     /**
      * Columns
@@ -88,10 +154,10 @@ const SystemLogs = () => {
             render: (_, record) => {
                 const ts = getLogTimestamp(record);
                 return (
-                <Space>
-                    <ClockCircleOutlined style={{ color: '#999' }} />
-                    <Text>{ts ? dayjs(ts).format('DD/MM/YYYY HH:mm:ss') : '-'}</Text>
-                </Space>
+                    <Space>
+                        <ClockCircleOutlined style={{ color: '#999' }} />
+                        <Text>{ts ? dayjs(ts).format('DD/MM/YYYY HH:mm:ss') : '-'}</Text>
+                    </Space>
                 );
             },
         },
@@ -101,7 +167,7 @@ const SystemLogs = () => {
             width: 110,
             render: (_, record) => {
                 const role = getActorRole(record);
-                const color = role === 'ROLE_ADMIN' ? 'gold' : role === 'ROLE_STAFF' ? 'geekblue' : 'default';
+                const color = role === 'ROLE_ADMIN' ? 'gold' : role === 'ROLE_STAFF' ? 'geekblue' : role === 'SYSTEM' ? 'default' : 'purple';
                 const text = role === 'ROLE_ADMIN' ? 'ADMIN' : role === 'ROLE_STAFF' ? 'STAFF' : role;
                 return <Tag color={color}>{text}</Tag>;
             }
@@ -235,6 +301,8 @@ const SystemLogs = () => {
                                 <Option value="EMAIL">Email</Option>
                                 <Option value="INVENTORY">Kho</Option>
                                 <Option value="ANALYTICS">Thống kê</Option>
+                                <Option value="BOOKING">Đặt lịch</Option>
+                                <Option value="PAYMENT">Thanh toán</Option>
                             </Select>
                             <Select
                                 value={filterActorRole}
@@ -246,12 +314,86 @@ const SystemLogs = () => {
                                 <Option value="ROLE_STAFF">Staff</Option>
                                 <Option value="SYSTEM">System</Option>
                             </Select>
+                            <Select value={filterStatus} onChange={setFilterStatus} style={{ width: 150 }}>
+                                <Option value="all">Mọi trạng thái</Option>
+                                <Option value="SUCCESS">Thành công</Option>
+                                <Option value="FAILED">Lỗi</Option>
+                                <Option value="PENDING">Đang xử lý</Option>
+                            </Select>
+                            <Select value={filterEvent} onChange={setFilterEvent} style={{ width: 190 }}>
+                                <Option value="all">Mọi sự kiện</Option>
+                                {eventOptions.map((evt) => (
+                                    <Option key={evt} value={evt}>{evt}</Option>
+                                ))}
+                            </Select>
+                            <Input
+                                allowClear
+                                value={keyword}
+                                onChange={(e) => setKeyword(e.target.value)}
+                                placeholder="Tìm theo thông điệp / tác nhân / booking..."
+                                style={{ width: 280 }}
+                            />
                         </Space>
                     </Col>
                     <Col>
                         <Button icon={<ReloadOutlined />} onClick={fetchLogs} loading={loading}>
                             Làm mới
                         </Button>
+                    </Col>
+                </Row>
+            </Card>
+
+            {/* Dashboard mini: Notification by Actor/Event */}
+            <Card style={{ marginTop: 12, marginBottom: 12 }} size="small" title="Tóm tắt thông báo theo ngày">
+                <Row gutter={[12, 12]} align="middle" style={{ marginBottom: 8 }}>
+                    <Col>
+                        <Text type="secondary">Ngày:</Text>
+                    </Col>
+                    <Col>
+                        <DatePicker
+                            value={summaryDate}
+                            onChange={(d) => setSummaryDate(d || dayjs())}
+                            format="DD/MM/YYYY"
+                            allowClear={false}
+                        />
+                    </Col>
+                    <Col>
+                        <Tag color="blue">Tổng: {dailySummary.total}</Tag>
+                        <Tag color="green">Thành công: {dailySummary.success}</Tag>
+                        <Tag color="red">Lỗi: {dailySummary.failed}</Tag>
+                    </Col>
+                </Row>
+
+                <Row gutter={12}>
+                    <Col xs={24} md={12}>
+                        <Card size="small" title="Theo tác nhân" bodyStyle={{ padding: 8 }}>
+                            <Table
+                                size="small"
+                                pagination={false}
+                                dataSource={dailySummary.topActors}
+                                columns={[
+                                    { title: 'Tác nhân', dataIndex: 'name', key: 'name' },
+                                    { title: 'Số thông báo', dataIndex: 'count', key: 'count', width: 120 },
+                                ]}
+                                locale={{ emptyText: 'Không có dữ liệu ngày này' }}
+                                rowKey="key"
+                            />
+                        </Card>
+                    </Col>
+                    <Col xs={24} md={12}>
+                        <Card size="small" title="Theo sự kiện" bodyStyle={{ padding: 8 }}>
+                            <Table
+                                size="small"
+                                pagination={false}
+                                dataSource={dailySummary.topEvents}
+                                columns={[
+                                    { title: 'Sự kiện', dataIndex: 'event', key: 'event' },
+                                    { title: 'Số thông báo', dataIndex: 'count', key: 'count', width: 120 },
+                                ]}
+                                locale={{ emptyText: 'Không có dữ liệu ngày này' }}
+                                rowKey="key"
+                            />
+                        </Card>
                     </Col>
                 </Row>
             </Card>

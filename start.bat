@@ -76,8 +76,14 @@ if not exist "%ROOT_DIR%.env" (
             echo APP_REGISTRATION_INVITE_CODE=
             echo APP_BOOKING_CLEANUP_BUFFER_MINUTES=1
             echo.
-            echo MAIL_USERNAME=your-email@gmail.com
-            echo MAIL_PASSWORD=your-app-password
+            echo MAIL_USERNAME=leduchuynhdai11a1@gmail.com
+            echo MAIL_PASSWORD=ykyy giab fbwn cscd
+            echo.
+            echo VNPAY_TMN_CODE=THRO4I1T
+            echo VNPAY_HASH_SECRET=L33Q0N0QNCYT9L25PNA5P8XMGMQMF6ZB
+            echo VNPAY_PAY_URL=https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+            echo VNPAY_RETURN_URL=http://localhost:8081/api/payments/vnpay/return
+            echo VNPAY_IPN_URL=http://localhost:8081/api/payments/vnpay/ipn
             echo.
             echo REACT_APP_API_BASE_URL=http://127.0.0.1:8081
             echo REACT_APP_API_TIMEOUT_MS=20000
@@ -100,12 +106,46 @@ call :ensure_docker
 if errorlevel 1 goto :END_FAIL
 
 if exist "%ROOT_DIR%docker-compose.yml" (
-    docker compose -f "%ROOT_DIR%docker-compose.yml" up -d 2>nul
+    echo       Dang khoi dong docker compose ^(lan dau co the mat 1-5 phut do pull image^)...
+
+    docker compose --ansi never -f "%ROOT_DIR%docker-compose.yml" config -q
     if errorlevel 1 (
-        echo [ERROR] Khong the khoi dong docker compose.
+        echo [ERROR] docker-compose.yml khong hop le.
         goto :END_FAIL
     )
-    echo [OK]   Docker services dang chay.
+
+    echo       Pull image bat buoc: postgres
+    call :compose_pull_retry "%ROOT_DIR%docker-compose.yml" postgres 3
+    if errorlevel 1 (
+        echo [ERROR] Khong the pull image postgres sau nhieu lan thu.
+        echo         Kiem tra mang/VPN/firewall va thu lai.
+        goto :END_FAIL
+    )
+
+    docker compose --ansi never -f "%ROOT_DIR%docker-compose.yml" up -d postgres
+    if errorlevel 1 (
+        echo [ERROR] Khong the khoi dong service postgres.
+        goto :END_FAIL
+    )
+
+    call :wait_postgres_healthy booking_postgres 90
+    if errorlevel 1 (
+        echo [ERROR] PostgreSQL khong healthy sau thoi gian cho.
+        goto :END_FAIL
+    )
+
+    echo       Pull image tuy chon: pgadmin
+    call :compose_pull_retry "%ROOT_DIR%docker-compose.yml" pgadmin 2
+    if errorlevel 1 (
+        echo [WARN] Khong the pull pgadmin luc nay. He thong van tiep tuc voi postgres.
+        echo [WARN] Ban co the mo lai sau bang lenh: docker compose -f "%ROOT_DIR%docker-compose.yml" up -d pgadmin
+    ) else (
+        echo       Dang khoi dong pgadmin nen ^(khong chan tien trinh bootstrap^)...
+        start "" /b cmd /c "docker compose --ansi never -f ""%ROOT_DIR%docker-compose.yml"" up -d --no-deps pgadmin >nul 2>&1"
+        echo       [OK] Da gui lenh khoi dong pgadmin nen.
+    )
+
+    echo [OK]   Docker services da duoc khoi dong ^(postgres bat buoc, pgadmin tuy chon^).
 ) else (
     echo [WARN] Khong tim thay docker-compose.yml, bo qua.
 )
@@ -221,6 +261,63 @@ REM =====================================================
     )
     if "!_KILLED!"=="0" echo   [OK]   Cong %_PORT% trong san
     exit /b 0
+
+
+REM =====================================================
+REM  SUBROUTINE :compose_pull_retry <compose_file> <service> <max_retry>
+REM  Retry pull image cho service trong docker compose
+REM =====================================================
+:compose_pull_retry
+    set "_CFILE=%~1"
+    set "_SERVICE=%~2"
+    set "_MAX=%~3"
+    if "%_MAX%"=="" set "_MAX=3"
+    set /a "_TRY=1"
+
+:_PULL_RETRY_LOOP
+    echo       - Pull !_SERVICE! lan !_TRY!/!_MAX!...
+    docker compose --ansi never -f "%_CFILE%" pull !_SERVICE!
+    if not errorlevel 1 exit /b 0
+
+    if !_TRY! geq !_MAX! exit /b 1
+    echo         [WARN] Pull !_SERVICE! that bai, doi 5s roi thu lai...
+    timeout /t 5 /nobreak >nul
+    set /a "_TRY+=1"
+    goto :_PULL_RETRY_LOOP
+
+
+REM =====================================================
+REM  SUBROUTINE :wait_postgres_healthy <container_name> <timeout_seconds>
+REM  Doi healthcheck PostgreSQL san sang de tranh "treo" cam giac
+REM =====================================================
+:wait_postgres_healthy
+    set "_CNAME=%~1"
+    set "_MAXWAIT=%~2"
+    if "%_MAXWAIT%"=="" set "_MAXWAIT=90"
+    set /a "_ELAPSED=0"
+
+:_WAIT_PG_LOOP
+    set "_H="
+    for /f %%H in ('docker inspect -f "{{.State.Health.Status}}" "%_CNAME%" 2^>nul') do set "_H=%%H"
+
+    if /I "!_H!"=="healthy" (
+        echo       [OK] PostgreSQL healthy sau !_ELAPSED! giay.
+        exit /b 0
+    )
+    if /I "!_H!"=="unhealthy" (
+        echo       [ERROR] PostgreSQL unhealthy.
+        exit /b 1
+    )
+
+    if !_ELAPSED! geq !_MAXWAIT! (
+        echo       [ERROR] Het !_MAXWAIT! giay nhung PostgreSQL chua healthy.
+        exit /b 1
+    )
+
+    timeout /t 3 /nobreak >nul
+    set /a "_ELAPSED+=3"
+    echo       Dang doi PostgreSQL san sang... (!_ELAPSED!s / !_MAXWAIT!s^)
+    goto :_WAIT_PG_LOOP
 
 
 :END_FAIL

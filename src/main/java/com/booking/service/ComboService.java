@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 
 /**
@@ -114,13 +116,20 @@ public class ComboService {
      * Lấy danh sách combo có thể áp dụng cho 1 booking cụ thể
      */
     @Transactional(readOnly = true)
-    public List<Combo> getApplicableCombos(String resourceType, BigDecimal bookingBaseAmount) {
+    public List<Combo> getApplicableCombos(
+            String resourceType,
+            BigDecimal bookingBaseAmount,
+            Integer durationMinutes,
+            Integer quantity) {
         UUID ownerId = ownerScopeService.getScopedOwnerId();
         List<Combo> activeCombos = comboRepository.findByStatusAndOwner_Id("ACTIVE", ownerId);
         BigDecimal safeAmount = bookingBaseAmount != null ? bookingBaseAmount : BigDecimal.ZERO;
+        Integer safeDuration = durationMinutes != null && durationMinutes > 0 ? durationMinutes : null;
+        Integer safeQuantity = quantity != null && quantity > 0 ? quantity : null;
 
         return activeCombos.stream()
-                .filter(c -> isComboApplicable(c, resourceType, safeAmount))
+                .filter(c -> isComboApplicable(c, resourceType, safeAmount, safeDuration, safeQuantity,
+                        LocalDateTime.now()))
                 .sorted(Comparator.comparingInt(c -> Optional.ofNullable(c.getDiscountPercent()).orElse(0)))
                 .toList();
     }
@@ -130,13 +139,20 @@ public class ComboService {
      * Không dùng combo.finalPrice để tránh việc ghi đè giá booking một cách phi lý.
      */
     @Transactional(readOnly = true)
-    public BigDecimal applyComboDiscount(UUID comboId, String resourceType, BigDecimal bookingBaseAmount) {
+    public BigDecimal applyComboDiscount(
+            UUID comboId,
+            String resourceType,
+            BigDecimal bookingBaseAmount,
+            Integer durationMinutes,
+            Integer quantity) {
         UUID ownerId = ownerScopeService.getScopedOwnerId();
         Combo combo = comboRepository.findByIdAndOwner_Id(comboId, ownerId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy combo: " + comboId));
 
         BigDecimal safeAmount = bookingBaseAmount != null ? bookingBaseAmount : BigDecimal.ZERO;
-        if (!isComboApplicable(combo, resourceType, safeAmount)) {
+        Integer safeDuration = durationMinutes != null && durationMinutes > 0 ? durationMinutes : null;
+        Integer safeQuantity = quantity != null && quantity > 0 ? quantity : null;
+        if (!isComboApplicable(combo, resourceType, safeAmount, safeDuration, safeQuantity, LocalDateTime.now())) {
             throw new IllegalArgumentException(
                     "Combo không áp dụng cho dịch vụ hoặc không đạt điều kiện giá trị tối thiểu");
         }
@@ -417,7 +433,13 @@ public class ComboService {
         }
     }
 
-    private boolean isComboApplicable(Combo combo, String resourceType, BigDecimal bookingBaseAmount) {
+    private boolean isComboApplicable(
+            Combo combo,
+            String resourceType,
+            BigDecimal bookingBaseAmount,
+            Integer durationMinutes,
+            Integer quantity,
+            LocalDateTime now) {
         if (combo == null || !"ACTIVE".equalsIgnoreCase(combo.getStatus())) {
             return false;
         }
@@ -432,6 +454,128 @@ public class ComboService {
         }
 
         BigDecimal minAmount = combo.getMinBookingAmount() != null ? combo.getMinBookingAmount() : BigDecimal.ZERO;
-        return bookingBaseAmount.compareTo(minAmount) >= 0;
+        if (bookingBaseAmount.compareTo(minAmount) < 0) {
+            return false;
+        }
+
+        Map<String, Object> rule = extractComboRule(combo);
+        if (rule.isEmpty()) {
+            return true;
+        }
+
+        Integer minDuration = parseInteger(rule.get("minDurationMinutes"));
+        Integer maxDuration = parseInteger(rule.get("maxDurationMinutes"));
+        if (minDuration != null || maxDuration != null) {
+            if (durationMinutes == null || durationMinutes <= 0) {
+                return false;
+            }
+            if (minDuration != null && durationMinutes < minDuration) {
+                return false;
+            }
+            if (maxDuration != null && durationMinutes > maxDuration) {
+                return false;
+            }
+        }
+
+        Integer minQty = parseInteger(rule.get("minQuantity"));
+        Integer maxQty = parseInteger(rule.get("maxQuantity"));
+        if (minQty != null || maxQty != null) {
+            if (quantity == null || quantity <= 0) {
+                return false;
+            }
+            if (minQty != null && quantity < minQty) {
+                return false;
+            }
+            if (maxQty != null && quantity > maxQty) {
+                return false;
+            }
+        }
+
+        LocalDate validFrom = parseDate(rule.get("validFrom"));
+        LocalDate validTo = parseDate(rule.get("validTo"));
+        LocalDate today = (now != null ? now : LocalDateTime.now()).toLocalDate();
+        if (validFrom != null && today.isBefore(validFrom)) {
+            return false;
+        }
+        if (validTo != null && today.isAfter(validTo)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private Map<String, Object> extractComboRule(Combo combo) {
+        if (combo == null || combo.getItems() == null || combo.getItems().isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        Map<String, Object> merged = new HashMap<>();
+        for (Map<String, Object> item : combo.getItems()) {
+            if (item == null || item.isEmpty()) {
+                continue;
+            }
+            String itemType = resolveItemType(item);
+            if (!"RULE".equalsIgnoreCase(itemType) && !"CONDITION".equalsIgnoreCase(itemType)) {
+                continue;
+            }
+            for (Map.Entry<String, Object> entry : item.entrySet()) {
+                String key = entry.getKey();
+                if (key == null) {
+                    continue;
+                }
+                if ("itemType".equalsIgnoreCase(key) || "name".equalsIgnoreCase(key)
+                        || "description".equalsIgnoreCase(key)) {
+                    continue;
+                }
+                merged.put(key, entry.getValue());
+            }
+        }
+
+        return merged;
+    }
+
+    private Integer parseInteger(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number n) {
+            return n.intValue();
+        }
+        if (value instanceof String s) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (NumberFormatException ignore) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private LocalDate parseDate(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof LocalDate d) {
+            return d;
+        }
+        if (value instanceof LocalDateTime dt) {
+            return dt.toLocalDate();
+        }
+        if (value instanceof String s) {
+            String text = s.trim();
+            if (text.isEmpty()) {
+                return null;
+            }
+            try {
+                return LocalDate.parse(text);
+            } catch (Exception ignored) {
+                try {
+                    return LocalDateTime.parse(text).toLocalDate();
+                } catch (Exception ignored2) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 }

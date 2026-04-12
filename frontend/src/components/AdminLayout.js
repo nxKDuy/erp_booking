@@ -50,6 +50,8 @@ import './AdminLayout.css';
 const { Header, Sider, Content, Footer } = Layout;
 const { Title, Text } = Typography;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
+const BILL_NAV_EVENT = 'navigate-to-bill-payment';
+const ADMIN_PAGE_STORAGE_KEY = 'booking.admin.currentPage';
 
 const resolveAvatarUrl = (avatar) => {
     if (!avatar) return undefined;
@@ -72,7 +74,13 @@ const AdminLayout = () => {
     // Trạng thái thu gọn sidebar
     const [collapsed, setCollapsed] = useState(false);
     // Trang hiện tại đang hiển thị
-    const [currentPage, setCurrentPage] = useState('dashboard');
+    const [currentPage, setCurrentPage] = useState(() => {
+        try {
+            return localStorage.getItem(ADMIN_PAGE_STORAGE_KEY) || 'dashboard';
+        } catch {
+            return 'dashboard';
+        }
+    });
     const [currentUser, setCurrentUser] = useState(getUser());
 
     const isAdmin = currentUser?.roles?.includes('ROLE_ADMIN');
@@ -254,6 +262,22 @@ const AdminLayout = () => {
             setCurrentPage('dashboard');
         }
     }, [currentPage, menuItems]);
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(ADMIN_PAGE_STORAGE_KEY, currentPage);
+        } catch {
+            // ignore storage errors
+        }
+    }, [currentPage]);
+
+    useEffect(() => {
+        const handleNavigateToBillPayment = () => {
+            setCurrentPage('bills');
+        };
+        window.addEventListener(BILL_NAV_EVENT, handleNavigateToBillPayment);
+        return () => window.removeEventListener(BILL_NAV_EVENT, handleNavigateToBillPayment);
+    }, []);
 
     const getCurrentPageTitle = useCallback(() => {
         if (currentPage === 'settings') {
@@ -499,9 +523,12 @@ const AdminLayout = () => {
                                                                     const next = paymentNotifications.map((n) => n.id === item.id ? { ...n, read: true } : n);
                                                                     setPaymentNotifications(next);
                                                                     writePaymentNotifications(next);
-                                                                    setCurrentPage('bookings');
-                                                                    window.dispatchEvent(new CustomEvent('booking-payment-focus', {
-                                                                        detail: { bookingId: item.bookingId }
+                                                                    setCurrentPage('bills');
+                                                                    window.dispatchEvent(new CustomEvent(BILL_NAV_EVENT, {
+                                                                        detail: {
+                                                                            bookingId: item.bookingId,
+                                                                            autoOpenPayment: false,
+                                                                        }
                                                                     }));
                                                                     setNotificationOpen(false);
                                                                 }}

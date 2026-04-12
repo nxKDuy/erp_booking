@@ -1,7 +1,9 @@
 package com.booking.repository;
 
 import com.booking.entity.Resource;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -70,4 +72,12 @@ public interface ResourceRepository extends JpaRepository<Resource, UUID> {
 
     @Query("SELECT r FROM Resource r WHERE LOWER(r.name) LIKE LOWER(CONCAT('%', :keyword, '%')) AND r.owner.id = :ownerId")
     List<Resource> searchByNameAndOwner(@Param("keyword") String keyword, @Param("ownerId") UUID ownerId);
+
+    /**
+     * Khóa ghi trên 1 resource để serialize các thao tác nhạy cảm
+     * (booking/payment).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Resource r WHERE r.id = :id")
+    java.util.Optional<Resource> findByIdForUpdate(@Param("id") UUID id);
 }

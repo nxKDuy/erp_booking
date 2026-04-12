@@ -42,6 +42,23 @@ const PaymentResult = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [queryString]);
 
+    useEffect(() => {
+        if (loading) {
+            document.title = 'Đang xác minh thanh toán | Đặt lịch dịch vụ';
+            return;
+        }
+
+        const isSuccess = Boolean(data?.verified && data?.responseCode === '00' && data?.transactionStatus === '00');
+        if (error) {
+            document.title = 'Lỗi xác minh thanh toán | Đặt lịch dịch vụ';
+            return;
+        }
+
+        document.title = isSuccess
+            ? 'Thanh toán thành công | Đặt lịch dịch vụ'
+            : 'Thanh toán chưa thành công | Đặt lịch dịch vụ';
+    }, [loading, data, error]);
+
     if (loading) {
         return (
             <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#f5f7fb' }}>

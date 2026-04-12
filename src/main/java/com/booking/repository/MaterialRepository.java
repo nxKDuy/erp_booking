@@ -27,4 +27,6 @@ public interface MaterialRepository extends JpaRepository<Material, UUID> {
      * Tìm vật tư ACTIVE theo loại tài nguyên và chủ sở hữu
      */
     List<Material> findByResourceType_IdAndStatusAndOwner_Id(UUID resourceTypeId, String status, UUID ownerId);
+
+    java.util.Optional<Material> findByIdAndOwner_Id(UUID id, UUID ownerId);
 }

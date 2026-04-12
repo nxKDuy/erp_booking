@@ -103,12 +103,16 @@ public class UserController {
             return ResponseEntity.badRequest().body(Map.of("message", "Mật khẩu phải ít nhất 6 ký tự"));
         }
         // Username là globally unique (dùng để login toàn hệ thống)
-        if (userRepository.existsByUsername(username)) {
+        if (userRepository.existsByUsernameIgnoreCase(username)) {
             return ResponseEntity.badRequest().body(Map.of("message", "Tên đăng nhập đã tồn tại"));
         }
-        // Email chỉ phải unique trong cùng tenant — các tenant khác nhau được phép dùng cùng email
+        // Email chỉ phải unique trong cùng tenant — các tenant khác nhau được phép dùng
+        // cùng email
         String currentTenantId = TenantContext.getTenantId();
-        if (!email.isBlank() && userRepository.existsByEmailAndTenantId(email, currentTenantId)) {
+        if (currentTenantId == null || currentTenantId.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Không xác định được tenant hiện tại"));
+        }
+        if (!email.isBlank() && userRepository.existsByEmailIgnoreCaseAndTenantId(email, currentTenantId)) {
             return ResponseEntity.badRequest().body(Map.of("message", "Email đã được sử dụng trong tổ chức này"));
         }
 

@@ -2,19 +2,18 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
     Table, Button, Modal, Form, Input, Select, AutoComplete, message, Space, Card, Tag,
     DatePicker, Row, Col, Statistic, Divider, Typography,
-    Descriptions, Checkbox, Steps, Alert, Radio, InputNumber, Tabs, Badge, Image, Spin, Tooltip as AntTooltip, Segmented
+    Descriptions, Checkbox, Steps, Alert, Radio, InputNumber, Tabs, Badge, Image, Spin, Segmented
 } from 'antd';
 import {
     PlusOutlined, MinusCircleOutlined, EyeOutlined, CloseCircleOutlined, CheckCircleOutlined,
     ClockCircleOutlined, CalendarOutlined, UserOutlined, DollarOutlined,
     ShoppingCartOutlined, ReloadOutlined, MailOutlined, PhoneOutlined, DeleteOutlined,
-    FileDoneOutlined, QrcodeOutlined, CreditCardOutlined, SearchOutlined,
+    FileDoneOutlined, SearchOutlined,
     DownloadOutlined, PrinterOutlined, BellOutlined, PictureOutlined, AuditOutlined
 } from '@ant-design/icons';
-import { bookingAPI, resourceAPI, comboAPI, paymentAPI, resourceTypeAPI, materialAPI, getUser, invoiceAPI, materialCategoryAPI } from '../../services/api';
+import { bookingAPI, resourceAPI, comboAPI, paymentAPI, resourceTypeAPI, materialAPI, getUser, invoiceAPI } from '../../services/api';
 import {
     appendPaymentNotificationStore,
-    markPaymentNotificationReadById,
     PAYMENT_NOTIFICATION_UPDATED_EVENT,
     readPaymentNotifications,
 } from '../../utils/paymentNotifications';
@@ -27,6 +26,60 @@ const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
 const CUSTOMER_PROFILES_STORAGE_KEY = 'booking.customer.profiles';
+const BILL_NAV_EVENT = 'navigate-to-bill-payment';
+const BILL_NAV_STORAGE_KEY = 'booking.bill.nav';
+const BOOKING_PAGE_CACHE_KEY = 'booking.page.cache.v1';
+const BOOKING_PAGE_CACHE_TTL_MS = 60 * 1000;
+
+let bookingPageMemoryCache = { timestamp: 0, data: null };
+
+const writeBookingPageCache = (payload) => {
+    const snapshot = {
+        timestamp: Date.now(),
+        data: {
+            resources: Array.isArray(payload?.resources) ? payload.resources : [],
+            combos: Array.isArray(payload?.combos) ? payload.combos : [],
+            resourceTypes: Array.isArray(payload?.resourceTypes) ? payload.resourceTypes : [],
+            bookings: Array.isArray(payload?.bookings) ? payload.bookings : [],
+        },
+    };
+    bookingPageMemoryCache = snapshot;
+    try {
+        sessionStorage.setItem(BOOKING_PAGE_CACHE_KEY, JSON.stringify(snapshot));
+    } catch {
+        // ignore cache storage failures
+    }
+};
+
+const readBookingPageCache = () => {
+    if (bookingPageMemoryCache?.data && bookingPageMemoryCache?.timestamp) {
+        return bookingPageMemoryCache;
+    }
+    try {
+        const raw = sessionStorage.getItem(BOOKING_PAGE_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed?.data) return null;
+        bookingPageMemoryCache = parsed;
+        return parsed;
+    } catch {
+        return null;
+    }
+};
+
+const BOOKING_STATUS_TEXT = {
+    PENDING: 'Chờ xác nhận',
+    CONFIRMED: 'Đã xác nhận',
+    COMPLETED: 'Hoàn thành',
+    CANCELLED: 'Đã hủy',
+};
+
+const BOOKING_STATUS_COLOR = {
+    PENDING: 'warning',
+    CONFIRMED: 'processing',
+    COMPLETED: 'success',
+    CANCELLED: 'error',
+};
 
 const readCustomerProfiles = () => {
     try {
@@ -88,6 +141,7 @@ function BookingManagement() {
 
     // Form states
     const [selectedResource, setSelectedResource] = useState(null);
+    const [selectedPricingStrategy, setSelectedPricingStrategy] = useState(null);
     const [startTime, setStartTime] = useState(null);
     const [endTime, setEndTime] = useState(null);
     const [duration, setDuration] = useState({ minutes: 0, hours: 0, days: 0 });
@@ -106,12 +160,14 @@ function BookingManagement() {
     const [materialAdjustments, setMaterialAdjustments] = useState({});
     const [materialPreviewLoading, setMaterialPreviewLoading] = useState(false);
     // Payment monitoring (SSE passive – không tạo thanh toán từ trang này)
-    const [paymentTrackers, setPaymentTrackers] = useState({});
+    const [, setPaymentTrackers] = useState({});
     const [paymentNotifications, setPaymentNotifications] = useState(() => readPaymentNotifications());
-    const [nowTick, setNowTick] = useState(Date.now());
+    const [, setNowTick] = useState(Date.now());
     const paymentEventSourcesRef = useRef(new Map());
     const notifiedPaidIdsRef = useRef(new Set());
     const resourcesRef = useRef([]);
+    const combosRef = useRef([]);
+    const resourceTypesRef = useRef([]);
     const [filterKeyword, setFilterKeyword] = useState('');
     const [filterDateRange, setFilterDateRange] = useState(null);
     const [slotAnchorDate, setSlotAnchorDate] = useState(dayjs().startOf('day'));
@@ -123,8 +179,6 @@ function BookingManagement() {
         pending: 0,
         cancelled: 0
     });
-    const currentUser = getUser();
-    const isAdmin = currentUser?.roles?.includes('ROLE_ADMIN');
     const [eligibleCombos, setEligibleCombos] = useState([]);
     const [customerProfiles, setCustomerProfiles] = useState(() => readCustomerProfiles());
     const watchedCinemaShowSlotKey = Form.useWatch('module_showSlotKey', form);
@@ -151,11 +205,6 @@ function BookingManagement() {
         [paymentNotifications]
     );
 
-    const markPaymentNotificationRead = useCallback((id) => {
-        const next = markPaymentNotificationReadById(id);
-        setPaymentNotifications(next);
-    }, []);
-
     const appendPaymentNotification = useCallback((notification) => {
         const next = appendPaymentNotificationStore(notification);
         setPaymentNotifications(next);
@@ -163,23 +212,60 @@ function BookingManagement() {
 
     const stepFields = useMemo(() => ([
         ['customerName', 'customerPhone', 'customerEmail'],
-        ['resourceId', 'startTime', 'endTime', ...selectedModuleFields.map((field) => field.name)],
-        [],
+        ['resourceId', 'pricingStrategy', 'startTime', 'endTime', ...selectedModuleFields.map((field) => field.name)],
+        ['depositAmount'],
         []
     ]), [selectedModuleFields]);
 
-    const formatVndInput = useCallback((value) => {
-        if (value === null || value === undefined || value === '') return '';
-        return `${Number(value).toLocaleString('vi-VN')}`;
-    }, []);
+    const pricingStrategyMeta = useMemo(() => ({
+        HOURLY: { label: 'Theo giờ', hint: 'Linh hoạt cho booking ngắn' },
+        DAILY: { label: 'Theo ngày', hint: 'Phù hợp booking dài, theo ngày' },
+        CUSTOM_UNIT: { label: 'Đơn vị tùy chỉnh', hint: 'Tính theo block thời gian tùy biến' },
+        SMART_FLEX: { label: 'Thông minh ngày/giờ', hint: 'Tự tối ưu giá thấp hơn giữa theo giờ và theo ngày' },
+    }), []);
 
-    const parseVndInput = useCallback((value) => {
-        if (value === null || value === undefined) return null;
-        const normalized = String(value).replace(/\./g, '').replace(/,/g, '').replace(/\s/g, '');
-        if (!normalized) return null;
-        const parsed = Number(normalized);
-        return Number.isNaN(parsed) ? null : parsed;
-    }, []);
+    const pricingStrategyOptions = useMemo(() => {
+        if (!selectedResource) return [];
+
+        const rawAllowed = selectedResource?.dynamicAttributes?.allowedPricingStrategies;
+        const normalizedAllowed = Array.isArray(rawAllowed)
+            ? rawAllowed.map((item) => String(item || '').toUpperCase()).filter(Boolean)
+            : [];
+
+        const fallback = ['HOURLY', 'DAILY', 'CUSTOM_UNIT', 'SMART_FLEX'];
+        const source = normalizedAllowed.length > 0
+            ? normalizedAllowed
+            : [String(selectedResource?.pricingStrategy || 'HOURLY').toUpperCase(), ...fallback];
+
+        const unique = Array.from(new Set(source));
+
+        return unique
+            .filter((code) => ['HOURLY', 'DAILY', 'CUSTOM_UNIT', 'SMART_FLEX'].includes(code))
+            .map((code) => {
+                const unitMinutes = Number(selectedResource?.dynamicAttributes?.billingUnitMinutes || 60);
+                const customUnitReady = code !== 'CUSTOM_UNIT'
+                    || (!Number.isNaN(unitMinutes) && Math.max(15, unitMinutes) >= 15);
+                return {
+                    value: code,
+                    label: pricingStrategyMeta[code]?.label || code,
+                    hint: pricingStrategyMeta[code]?.hint || '',
+                    disabled: !customUnitReady,
+                };
+            });
+    }, [pricingStrategyMeta, selectedResource]);
+
+    useEffect(() => {
+        if (!selectedResource) return;
+        const available = pricingStrategyOptions.filter((item) => !item.disabled).map((item) => item.value);
+        if (available.length === 0) return;
+
+        const current = String(selectedPricingStrategy || '').toUpperCase();
+        if (current && available.includes(current)) return;
+
+        const fallback = available[0];
+        setSelectedPricingStrategy(fallback);
+        form.setFieldsValue({ pricingStrategy: fallback });
+    }, [form, pricingStrategyOptions, selectedPricingStrategy, selectedResource]);
 
     const fetchApplicableCombos = useCallback(async (resource, start, end) => {
         if (!resource || !start || !end) {
@@ -193,10 +279,21 @@ function BookingManagement() {
             return;
         }
 
+        const bookingQuantity = selectedModuleCode === 'CINEMA_MODULE'
+            ? Math.max(1, Number(watchedCinemaTicketCount || 1))
+            : 1;
+
+        const activePricingStrategy = String(selectedPricingStrategy || resource.pricingStrategy || 'HOURLY').toUpperCase();
+
         let baseAmount;
-        if (resource.pricingStrategy === 'DAILY') {
+        if (activePricingStrategy === 'DAILY') {
             baseAmount = resource.basePrice * (minutes / 1440);
-        } else if (resource.pricingStrategy === 'CUSTOM_UNIT') {
+        } else if (activePricingStrategy === 'SMART_FLEX') {
+            const hourlyAmount = resource.basePrice * (minutes / 60);
+            const dailyUnits = Math.max(1, Math.ceil(minutes / 1440));
+            const dailyAmount = resource.basePrice * dailyUnits;
+            baseAmount = Math.min(hourlyAmount, dailyAmount);
+        } else if (activePricingStrategy === 'CUSTOM_UNIT') {
             const unitMinutes = Number(resource?.dynamicAttributes?.billingUnitMinutes || 60);
             const safeUnitMinutes = Number.isNaN(unitMinutes) ? 60 : Math.max(15, unitMinutes);
             const units = Math.max(1, Math.ceil(minutes / safeUnitMinutes));
@@ -206,33 +303,169 @@ function BookingManagement() {
         }
 
         try {
-            const data = await comboAPI.getApplicable(resource.type, Math.max(Math.round(baseAmount), 0));
+            const data = await comboAPI.getApplicable(
+                resource.type,
+                Math.max(Math.round(baseAmount), 0),
+                minutes,
+                bookingQuantity
+            );
             setEligibleCombos(Array.isArray(data) ? data : []);
         } catch (error) {
             // fallback local filter nếu backend chưa sẵn sàng
+            const rulePass = (combo) => {
+                const ruleItem = (combo?.items || []).find((it) => {
+                    const type = String(it?.itemType || '').toUpperCase();
+                    return type === 'RULE' || type === 'CONDITION';
+                });
+                if (!ruleItem) return true;
+                const minDuration = Number(ruleItem.minDurationMinutes || 0);
+                const maxDuration = Number(ruleItem.maxDurationMinutes || 0);
+                const minQty = Number(ruleItem.minQuantity || 0);
+                const maxQty = Number(ruleItem.maxQuantity || 0);
+
+                if (minDuration > 0 && minutes < minDuration) return false;
+                if (maxDuration > 0 && minutes > maxDuration) return false;
+                if (minQty > 0 && bookingQuantity < minQty) return false;
+                if (maxQty > 0 && bookingQuantity > maxQty) return false;
+                return true;
+            };
+
             const fallback = (combos || []).filter(c => {
                 if (c.status && c.status !== 'ACTIVE') return false;
                 const applicableTypes = c.applicableResourceTypes || [];
                 const typeOk = applicableTypes.length === 0 || applicableTypes.includes(resource.type);
                 const minBookingAmount = Number(c.minBookingAmount || 0);
                 const amountOk = minBookingAmount <= 0 || baseAmount >= minBookingAmount;
-                return typeOk && amountOk;
+                return typeOk && amountOk && rulePass(c);
             });
             setEligibleCombos(fallback);
         }
 
-    }, [combos]);
+    }, [combos, selectedModuleCode, selectedPricingStrategy, watchedCinemaTicketCount]);
 
-    const materialEstimatedCost = useMemo(() => {
-        return (materialPreview || []).reduce((sum, item) => {
-            const defaultQty = Number(item?.quantityPerBooking || 0);
-            const selectedQty = Number(materialAdjustments?.[item?.materialId] ?? defaultQty);
-            const safeDefaultQty = defaultQty > 0 ? defaultQty : 1;
-            const unitCost = Number(item?.estimatedCost || 0) / safeDefaultQty;
-            const value = unitCost * Math.max(0, selectedQty);
-            return sum + (Number.isNaN(value) ? 0 : value);
-        }, 0);
-    }, [materialAdjustments, materialPreview]);
+    const comboOptionDiagnostics = useMemo(() => {
+        if (!selectedResource || !startTime || !endTime) {
+            return [];
+        }
+
+        const minutes = dayjs(endTime).diff(dayjs(startTime), 'minute');
+        if (minutes <= 0) {
+            return [];
+        }
+
+        const bookingQuantity = selectedModuleCode === 'CINEMA_MODULE'
+            ? Math.max(1, Number(watchedCinemaTicketCount || 1))
+            : 1;
+
+        const activePricingStrategy = String(selectedPricingStrategy || selectedResource.pricingStrategy || 'HOURLY').toUpperCase();
+
+        let baseAmount;
+        if (activePricingStrategy === 'DAILY') {
+            baseAmount = selectedResource.basePrice * (minutes / 1440);
+        } else if (activePricingStrategy === 'SMART_FLEX') {
+            const hourlyAmount = selectedResource.basePrice * (minutes / 60);
+            const dailyUnits = Math.max(1, Math.ceil(minutes / 1440));
+            const dailyAmount = selectedResource.basePrice * dailyUnits;
+            baseAmount = Math.min(hourlyAmount, dailyAmount);
+        } else if (activePricingStrategy === 'CUSTOM_UNIT') {
+            const unitMinutes = Number(selectedResource?.dynamicAttributes?.billingUnitMinutes || 60);
+            const safeUnitMinutes = Number.isNaN(unitMinutes) ? 60 : Math.max(15, unitMinutes);
+            const units = Math.max(1, Math.ceil(minutes / safeUnitMinutes));
+            baseAmount = selectedResource.basePrice * units;
+        } else {
+            baseAmount = selectedResource.basePrice * (minutes / 60);
+        }
+
+        const parseDateValue = (value) => {
+            if (!value) return null;
+            const v = dayjs(value);
+            return v.isValid() ? v.startOf('day') : null;
+        };
+
+        const today = dayjs().startOf('day');
+        const eligibleIds = new Set((eligibleCombos || []).map((c) => String(c?.id)));
+
+        const list = (combos || []).map((combo) => {
+            const reasons = [];
+            if (String(combo?.status || '').toUpperCase() !== 'ACTIVE') {
+                reasons.push('combo đang tắt');
+            }
+
+            const applicableTypes = (combo?.applicableResourceTypes || []).map((t) => String(t || '').toUpperCase());
+            const resourceType = String(selectedResource?.type || '').toUpperCase();
+            if (applicableTypes.length > 0 && !applicableTypes.includes(resourceType)) {
+                reasons.push('không áp dụng cho loại tài nguyên');
+            }
+
+            const minBookingAmount = Number(combo?.minBookingAmount || 0);
+            if (minBookingAmount > 0 && baseAmount < minBookingAmount) {
+                reasons.push(`chưa đạt mức tối thiểu ${minBookingAmount.toLocaleString('vi-VN')}đ`);
+            }
+
+            const ruleItem = (combo?.items || []).find((it) => {
+                const type = String(it?.itemType || '').toUpperCase();
+                return type === 'RULE' || type === 'CONDITION';
+            });
+
+            if (ruleItem) {
+                const minDuration = Number(ruleItem?.minDurationMinutes || 0);
+                const maxDuration = Number(ruleItem?.maxDurationMinutes || 0);
+                const minQty = Number(ruleItem?.minQuantity || 0);
+                const maxQty = Number(ruleItem?.maxQuantity || 0);
+
+                if (minDuration > 0 && minutes < minDuration) {
+                    reasons.push(`cần tối thiểu ${minDuration} phút`);
+                }
+                if (maxDuration > 0 && minutes > maxDuration) {
+                    reasons.push(`vượt quá ${maxDuration} phút`);
+                }
+                if (minQty > 0 && bookingQuantity < minQty) {
+                    reasons.push(`số lượng tối thiểu ${minQty}`);
+                }
+                if (maxQty > 0 && bookingQuantity > maxQty) {
+                    reasons.push(`vượt số lượng tối đa ${maxQty}`);
+                }
+
+                const validFrom = parseDateValue(ruleItem?.validFrom);
+                const validTo = parseDateValue(ruleItem?.validTo);
+                if (validFrom && today.isBefore(validFrom)) {
+                    reasons.push(`chưa tới ngày áp dụng (${validFrom.format('DD/MM/YYYY')})`);
+                }
+                if (validTo && today.isAfter(validTo)) {
+                    reasons.push(`đã hết hạn (${validTo.format('DD/MM/YYYY')})`);
+                }
+            }
+
+            const isApplicable = eligibleIds.has(String(combo?.id));
+            const discountPercent = Number(combo?.discountPercent || 0);
+            const maxDiscount = Number(combo?.maxDiscountAmount || 0);
+            let estimatedDiscount = 0;
+            if (isApplicable && discountPercent > 0) {
+                const rawDiscount = (baseAmount * discountPercent) / 100;
+                estimatedDiscount = maxDiscount > 0 ? Math.min(rawDiscount, maxDiscount) : rawDiscount;
+            }
+            const reasonText = reasons.length > 0
+                ? reasons.join('; ')
+                : (isApplicable ? '' : 'không phù hợp điều kiện hiện tại');
+
+            return {
+                combo,
+                applicable: isApplicable,
+                estimatedDiscount,
+                reasonText,
+            };
+        });
+
+        return list.sort((a, b) => {
+            const scoreDiff = Number(b.applicable) - Number(a.applicable);
+            if (scoreDiff !== 0) return scoreDiff;
+            return Number(b.estimatedDiscount || 0) - Number(a.estimatedDiscount || 0);
+        });
+    }, [combos, eligibleCombos, endTime, selectedModuleCode, selectedPricingStrategy, selectedResource, startTime, watchedCinemaTicketCount]);
+
+    const bestComboSuggestion = useMemo(() => {
+        return (comboOptionDiagnostics || []).find((item) => item.applicable) || null;
+    }, [comboOptionDiagnostics]);
 
     const fetchMaterialPreview = useCallback(async (resourceId) => {
         if (!resourceId) {
@@ -262,11 +495,13 @@ function BookingManagement() {
         }
     }, []);
 
-    const getPricingUnitLabel = useCallback((resource) => {
+    const getPricingUnitLabel = useCallback((resource, strategyOverride = null) => {
         if (!resource) return 'đơn vị';
-        if (resource.pricingStrategy === 'HOURLY') return 'giờ';
-        if (resource.pricingStrategy === 'DAILY') return 'ngày';
-        if (resource.pricingStrategy === 'CUSTOM_UNIT') {
+        const strategy = String(strategyOverride || resource.pricingStrategy || 'HOURLY').toUpperCase();
+        if (strategy === 'HOURLY') return 'giờ';
+        if (strategy === 'DAILY') return 'ngày';
+        if (strategy === 'SMART_FLEX') return 'gói tối ưu';
+        if (strategy === 'CUSTOM_UNIT') {
             const label = String(resource.dynamicAttributes?.billingUnitLabel || '').trim();
             if (label) return label;
             const unitMinutes = Number(resource.dynamicAttributes?.billingUnitMinutes || 60);
@@ -439,6 +674,70 @@ function BookingManagement() {
 
     const effectiveSuggestedSlots = suggestedTimeSlots.length > 0 ? suggestedTimeSlots : autoSuggestedTimeSlots;
 
+    const availableSuggestedSlots = useMemo(() => {
+        const baseDate = dayjs(slotAnchorDate || dayjs()).startOf('day');
+        const now = dayjs();
+        return (effectiveSuggestedSlots || []).filter((slot) => {
+            let slotStart = baseDate
+                .hour(Number(slot?.start?.hour || 0))
+                .minute(Number(slot?.start?.minute || 0))
+                .second(0)
+                .millisecond(0);
+            let slotEnd = baseDate
+                .hour(Number(slot?.end?.hour || 0))
+                .minute(Number(slot?.end?.minute || 0))
+                .second(0)
+                .millisecond(0);
+
+            if (!slotEnd.isAfter(slotStart)) {
+                slotEnd = slotEnd.add(1, 'day');
+            }
+
+            if (!slotStart.isAfter(now)) {
+                return false;
+            }
+
+            if (hasTimeConflict(slotStart, slotEnd)) {
+                return false;
+            }
+
+            return true;
+        });
+    }, [effectiveSuggestedSlots, hasTimeConflict, slotAnchorDate]);
+
+    const fallbackSmartSlots = useMemo(() => {
+        if ((availableSuggestedSlots || []).length > 0) return [];
+
+        const baseDate = dayjs(slotAnchorDate || dayjs()).startOf('day');
+        const now = dayjs();
+        const templates = [
+            { start: { hour: 6, minute: 0 }, end: { hour: 8, minute: 0 }, label: '06:00 - 08:00' },
+            { start: { hour: 8, minute: 0 }, end: { hour: 10, minute: 0 }, label: '08:00 - 10:00' },
+            { start: { hour: 10, minute: 0 }, end: { hour: 12, minute: 0 }, label: '10:00 - 12:00' },
+            { start: { hour: 12, minute: 0 }, end: { hour: 14, minute: 0 }, label: '12:00 - 14:00' },
+            { start: { hour: 14, minute: 0 }, end: { hour: 16, minute: 0 }, label: '14:00 - 16:00' },
+            { start: { hour: 16, minute: 0 }, end: { hour: 18, minute: 0 }, label: '16:00 - 18:00' },
+            { start: { hour: 18, minute: 0 }, end: { hour: 20, minute: 0 }, label: '18:00 - 20:00' },
+            { start: { hour: 20, minute: 0 }, end: { hour: 22, minute: 0 }, label: '20:00 - 22:00' },
+        ];
+
+        return templates
+            .map((slot, idx) => ({ ...slot, key: `smart-slot-${idx}` }))
+            .filter((slot) => {
+                const slotStart = baseDate.hour(slot.start.hour).minute(slot.start.minute).second(0).millisecond(0);
+                const slotEnd = baseDate.hour(slot.end.hour).minute(slot.end.minute).second(0).millisecond(0);
+                if (!slotStart.isAfter(now)) return false;
+                if (hasTimeConflict(slotStart, slotEnd)) return false;
+                return true;
+            })
+            .slice(0, 6);
+    }, [availableSuggestedSlots, hasTimeConflict, slotAnchorDate]);
+
+    const displaySuggestedSlots = useMemo(() => {
+        if ((availableSuggestedSlots || []).length > 0) return availableSuggestedSlots;
+        return fallbackSmartSlots;
+    }, [availableSuggestedSlots, fallbackSmartSlots]);
+
     const applySuggestedSlot = useCallback((slot) => {
         const baseDate = dayjs(slotAnchorDate || dayjs()).startOf('day');
         let newStart = baseDate.hour(slot.start.hour).minute(slot.start.minute).second(0).millisecond(0);
@@ -463,7 +762,7 @@ function BookingManagement() {
     }, [form, hasTimeConflict, slotAnchorDate]);
 
     const moduleSlotOptions = useMemo(() => {
-        return effectiveSuggestedSlots.map((slot) => ({
+        return displaySuggestedSlots.map((slot) => ({
             label: [
                 slot.label,
                 slot.movieTitle ? `- ${slot.movieTitle}` : null,
@@ -471,12 +770,28 @@ function BookingManagement() {
             ].filter(Boolean).join(' '),
             value: slot.key,
         }));
-    }, [effectiveSuggestedSlots]);
+    }, [displaySuggestedSlots]);
 
     const selectedCinemaSlot = useMemo(() => {
         if (!watchedCinemaShowSlotKey) return null;
-        return effectiveSuggestedSlots.find((slot) => slot.key === watchedCinemaShowSlotKey) || null;
-    }, [effectiveSuggestedSlots, watchedCinemaShowSlotKey]);
+        return displaySuggestedSlots.find((slot) => slot.key === watchedCinemaShowSlotKey) || null;
+    }, [displaySuggestedSlots, watchedCinemaShowSlotKey]);
+
+    const selectedComboRule = useMemo(() => {
+        if (!selectedCombo?.items || !Array.isArray(selectedCombo.items)) return null;
+        return selectedCombo.items.find((it) => {
+            const type = String(it?.itemType || '').toUpperCase();
+            return type === 'RULE' || type === 'CONDITION';
+        }) || null;
+    }, [selectedCombo]);
+
+    const selectedComboChildItems = useMemo(() => {
+        if (!selectedCombo?.items || !Array.isArray(selectedCombo.items)) return [];
+        return selectedCombo.items.filter((it) => {
+            const type = String(it?.itemType || '').toUpperCase();
+            return type === 'RESOURCE' || type === 'COMBO';
+        });
+    }, [selectedCombo]);
 
     const extractModuleDataFromValues = useCallback((values) => {
         const moduleData = {};
@@ -520,7 +835,7 @@ function BookingManagement() {
                                             : (field.options || []).map((opt) => ({ label: opt, value: opt }))}
                                         onChange={(value) => {
                                             if (field.name === 'module_showSlotKey') {
-                                                const selected = effectiveSuggestedSlots.find((slot) => slot.key === value);
+                                                const selected = displaySuggestedSlots.find((slot) => slot.key === value);
                                                 if (selected) {
                                                     applySuggestedSlot(selected);
                                                     if (selected.movieTitle) {
@@ -548,7 +863,7 @@ function BookingManagement() {
         );
     }, [
         applySuggestedSlot,
-        effectiveSuggestedSlots,
+        displaySuggestedSlots,
         moduleSlotOptions,
         selectedModuleCode,
         selectedModuleFields,
@@ -765,10 +1080,10 @@ function BookingManagement() {
 
     // Cache lockMap theo ngày để tránh tính lại khi Ant Design gọi disabledTime liên tục
     const startLockCacheRef = useRef({ depKey: null, map: new Map() });
-    const endLockCacheRef   = useRef({ depKey: null, map: new Map() });
+    const endLockCacheRef = useRef({ depKey: null, map: new Map() });
 
     const startLockDepKey = `${endTime ? dayjs(endTime).valueOf() : ''}_${(resourceBookings || []).length}_${selectedResource?.id || ''}`;
-    const endLockDepKey   = `${startTime ? dayjs(startTime).valueOf() : ''}_${(resourceBookings || []).length}_${selectedResource?.id || ''}`;
+    const endLockDepKey = `${startTime ? dayjs(startTime).valueOf() : ''}_${(resourceBookings || []).length}_${selectedResource?.id || ''}`;
 
     const buildStartPickerLockMapCached = useCallback((selectedDate) => {
         const dateKey = dayjs(selectedDate).format('YYYY-MM-DD');
@@ -781,7 +1096,7 @@ function BookingManagement() {
             cache.map.set(dateKey, buildStartPickerLockMap(selectedDate));
         }
         return cache.map.get(dateKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [buildStartPickerLockMap, startLockDepKey]);
 
     const buildEndPickerLockMapCached = useCallback((selectedDate) => {
@@ -795,7 +1110,7 @@ function BookingManagement() {
             cache.map.set(dateKey, buildEndPickerLockMap(selectedDate));
         }
         return cache.map.get(dateKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [buildEndPickerLockMap, endLockDepKey]);
 
     const isDayFullyLockedForStart = useCallback((dateValue) => {
@@ -826,6 +1141,8 @@ function BookingManagement() {
         let price = 0;
         const breakdown = [];
 
+        const activePricingStrategy = String(selectedPricingStrategy || resource?.pricingStrategy || 'HOURLY').toUpperCase();
+
         // Luôn tính giá cơ bản theo strategy trước
         if (selectedModuleCode === 'CINEMA_MODULE') {
             const ticketCount = Math.max(1, Number(watchedCinemaTicketCount || 1));
@@ -841,25 +1158,35 @@ function BookingManagement() {
                 formula: `${Number(ticketPrice).toLocaleString('vi-VN')} × ${ticketCount} vé`,
                 amount: price,
             });
-        } else if (resource.pricingStrategy === 'HOURLY') {
+        } else if (activePricingStrategy === 'HOURLY') {
             price = resource.basePrice * dur.hours;
             breakdown.push({
                 name: `Giá cơ bản (${dur.minutes} phút ~ ${dur.hours.toFixed(2)} giờ)`,
                 formula: `${resource.basePrice.toLocaleString('vi-VN')} × ${dur.hours.toFixed(2)} giờ`,
                 amount: price
             });
-        } else if (resource.pricingStrategy === 'DAILY') {
+        } else if (activePricingStrategy === 'DAILY') {
             price = resource.basePrice * dur.days;
             breakdown.push({
                 name: `Giá cơ bản (${dur.minutes} phút ~ ${dur.days.toFixed(2)} ngày)`,
                 formula: `${resource.basePrice.toLocaleString('vi-VN')} × ${dur.days.toFixed(2)} ngày`,
                 amount: price
             });
-        } else if (resource.pricingStrategy === 'CUSTOM_UNIT') {
+        } else if (activePricingStrategy === 'SMART_FLEX') {
+            const hourlyPrice = resource.basePrice * dur.hours;
+            const dailyUnits = Math.max(1, Math.ceil(dur.minutes / 1440));
+            const dailyPrice = resource.basePrice * dailyUnits;
+            price = Math.min(hourlyPrice, dailyPrice);
+            breakdown.push({
+                name: `Giá cơ bản SMART_FLEX (${dur.minutes} phút)`,
+                formula: `min(Theo giờ: ${Math.round(hourlyPrice).toLocaleString('vi-VN')}đ, Theo ngày: ${Math.round(dailyPrice).toLocaleString('vi-VN')}đ)`,
+                amount: price
+            });
+        } else if (activePricingStrategy === 'CUSTOM_UNIT') {
             const unitMinutes = Number(resource?.dynamicAttributes?.billingUnitMinutes || 60);
             const safeUnitMinutes = Number.isNaN(unitMinutes) ? 60 : Math.max(15, unitMinutes);
             const units = Math.max(1, Math.ceil(dur.minutes / safeUnitMinutes));
-            const unitLabel = getPricingUnitLabel(resource);
+            const unitLabel = getPricingUnitLabel(resource, activePricingStrategy);
             price = resource.basePrice * units;
             breakdown.push({
                 name: `Giá cơ bản (${dur.minutes} phút ~ ${units} ${unitLabel})`,
@@ -1008,7 +1335,7 @@ function BookingManagement() {
 
         setFinalPrice(Math.round(totalPrice));
         setPriceBreakdown(breakdown);
-    }, [calculateDuration, getPricingUnitLabel, materialAdjustments, materialPreview, selectedCinemaSlot?.ticketPrice, selectedModuleCode, watchedCinemaTicketCount]);
+    }, [calculateDuration, getPricingUnitLabel, materialAdjustments, materialPreview, selectedCinemaSlot?.ticketPrice, selectedModuleCode, selectedPricingStrategy, watchedCinemaTicketCount]);
 
     const mapBookingsWithResource = useCallback((bookingsRes, resourcesRes) => {
         return (bookingsRes || []).map(booking => {
@@ -1032,6 +1359,8 @@ function BookingManagement() {
 
     const fetchCatalogData = useCallback(async () => {
         let loadedResources = [];
+        let loadedCombos = [];
+        let loadedResourceTypes = [];
         const [resourcesResult, combosResult, resourceTypesResult] = await Promise.allSettled([
             resourceAPI.getAll(),
             comboAPI.getAll(),
@@ -1046,18 +1375,24 @@ function BookingManagement() {
         }
 
         if (combosResult.status === 'fulfilled') {
-            setCombos(combosResult.value || []);
+            loadedCombos = Array.isArray(combosResult.value) ? combosResult.value : [];
+            setCombos(loadedCombos);
         } else {
             message.warning('Tải combo chậm, đã chuyển sang chế độ tối giản.');
         }
 
         if (resourceTypesResult.status === 'fulfilled') {
-            setResourceTypes(Array.isArray(resourceTypesResult.value) ? resourceTypesResult.value : []);
+            loadedResourceTypes = Array.isArray(resourceTypesResult.value) ? resourceTypesResult.value : [];
+            setResourceTypes(loadedResourceTypes);
         } else {
             message.warning('Không tải được metadata loại tài nguyên, một số logic mô-đun có thể bị giới hạn.');
         }
 
-        return loadedResources;
+        return {
+            resources: loadedResources,
+            combos: loadedCombos,
+            resourceTypes: loadedResourceTypes,
+        };
     }, []);
 
     const fetchBookingsData = useCallback(async (silent = false, resourcesSource = null) => {
@@ -1068,22 +1403,71 @@ function BookingManagement() {
             const bookingsWithResource = mapBookingsWithResource(bookingsRes, resourcesForMap);
             setBookings(bookingsWithResource);
             updateStatsFromBookings(bookingsWithResource);
+            writeBookingPageCache({
+                resources: resourcesForMap,
+                combos: combosRef.current,
+                resourceTypes: resourceTypesRef.current,
+                bookings: bookingsWithResource,
+            });
+            return bookingsWithResource;
         } catch (error) {
             if (!silent) {
                 message.error('Không thể tải danh sách đặt lịch: ' + error.message);
             }
+            return null;
         } finally {
             if (!silent) setLoading(false);
         }
     }, [mapBookingsWithResource, updateStatsFromBookings]);
 
-    const fetchData = useCallback(async () => {
-        const loadedResources = await fetchCatalogData();
-        await fetchBookingsData(false, loadedResources);
-    }, [fetchBookingsData, fetchCatalogData]);
+    const applyBookingPageCache = useCallback((cacheData) => {
+        const cachedResources = Array.isArray(cacheData?.resources) ? cacheData.resources : [];
+        const cachedCombos = Array.isArray(cacheData?.combos) ? cacheData.combos : [];
+        const cachedResourceTypes = Array.isArray(cacheData?.resourceTypes) ? cacheData.resourceTypes : [];
+        const cachedBookings = Array.isArray(cacheData?.bookings) ? cacheData.bookings : [];
+
+        setResources(cachedResources);
+        setCombos(cachedCombos);
+        setResourceTypes(cachedResourceTypes);
+        setBookings(cachedBookings);
+        updateStatsFromBookings(cachedBookings);
+
+        resourcesRef.current = cachedResources;
+        combosRef.current = cachedCombos;
+        resourceTypesRef.current = cachedResourceTypes;
+    }, [updateStatsFromBookings]);
+
+    const fetchData = useCallback(async ({ preferCache = true, force = false } = {}) => {
+        const cache = readBookingPageCache();
+        const hasCache = Boolean(cache?.data);
+
+        if (preferCache && hasCache) {
+            applyBookingPageCache(cache.data);
+        }
+
+        const isCacheFresh = hasCache && (Date.now() - Number(cache.timestamp || 0) < BOOKING_PAGE_CACHE_TTL_MS);
+        if (!force && isCacheFresh) {
+            return;
+        }
+
+        const silentRefresh = preferCache && hasCache;
+        if (!silentRefresh) setLoading(true);
+        try {
+            const catalog = await fetchCatalogData();
+            const bookingsWithResource = await fetchBookingsData(true, catalog.resources || []);
+            writeBookingPageCache({
+                resources: catalog.resources || [],
+                combos: catalog.combos || [],
+                resourceTypes: catalog.resourceTypes || [],
+                bookings: bookingsWithResource || [],
+            });
+        } finally {
+            if (!silentRefresh) setLoading(false);
+        }
+    }, [applyBookingPageCache, fetchBookingsData, fetchCatalogData]);
 
     useEffect(() => {
-        fetchData();
+        fetchData({ preferCache: true, force: false });
     }, [fetchData]);
 
     useEffect(() => {
@@ -1136,6 +1520,14 @@ function BookingManagement() {
     useEffect(() => {
         resourcesRef.current = resources;
     }, [resources]);
+
+    useEffect(() => {
+        combosRef.current = combos;
+    }, [combos]);
+
+    useEffect(() => {
+        resourceTypesRef.current = resourceTypes;
+    }, [resourceTypes]);
 
     useEffect(() => {
         if (!resources.length) return;
@@ -1299,6 +1691,16 @@ function BookingManagement() {
             const hasModuleContext = Object.keys(moduleContextPayload).length > 0;
 
             const depositAmt = Number(merged.depositAmount || 0);
+            if (!Number.isNaN(depositAmt) && depositAmt < 0) {
+                message.error('Tiền cọc không được âm');
+                setSubmitting(false);
+                return;
+            }
+            if (!Number.isNaN(depositAmt) && Number(finalPrice || 0) > 0 && depositAmt > Number(finalPrice || 0)) {
+                message.error('Tiền cọc không được vượt tổng thanh toán tạm tính');
+                setSubmitting(false);
+                return;
+            }
             const bookingData = {
                 customerName: merged.customerName,
                 customerPhone: merged.customerPhone,
@@ -1306,7 +1708,7 @@ function BookingManagement() {
                 resourceId: merged.resourceId,
                 startTime: dayjs(start).format('YYYY-MM-DDTHH:mm:ss'),
                 endTime: dayjs(end).format('YYYY-MM-DDTHH:mm:ss'),
-                pricingStrategy: selectedResource?.pricingStrategy || 'HOURLY',
+                pricingStrategy: String(merged.pricingStrategy || selectedPricingStrategy || selectedResource?.pricingStrategy || 'HOURLY').toUpperCase(),
                 notes: merged.notes || '',
                 decorators: decoratorsList,
                 comboId: isSelectedComboEligible ? selectedCombo.id : null,
@@ -1353,6 +1755,7 @@ function BookingManagement() {
             form.resetFields();
             setCurrentStep(0);
             setSelectedResource(null);
+            setSelectedPricingStrategy(null);
             setStartTime(null);
             setEndTime(null);
             setSelectedCombo(null);
@@ -1668,10 +2071,6 @@ function BookingManagement() {
         }
     }, [bookings]);
 
-    const handleCancel = useCallback(async (id) => {
-        openCancelModal(id);
-    }, [openCancelModal]);
-
     const handleConfirmCancel = useCallback(async () => {
         if (!cancelTargetBooking?.id) return;
         const dep = Number(cancelDepositOverride ?? cancelTargetBooking.depositAmount ?? 0);
@@ -1719,13 +2118,6 @@ function BookingManagement() {
             message.error('Lỗi khi xác nhận');
         }
     }, [fetchBookingsData]);
-
-    const updateBookingPaymentLocally = useCallback((bookingId, patch) => {
-        setBookings((prev) => prev.map((booking) => {
-            if (booking.id !== bookingId) return booking;
-            return { ...booking, ...patch };
-        }));
-    }, []);
 
     const stopPaymentStream = useCallback((bookingId) => {
         const source = paymentEventSourcesRef.current.get(bookingId);
@@ -1854,10 +2246,31 @@ function BookingManagement() {
                 if (fields.length > 0) {
                     await form.validateFields(fields);
                 }
+                if (idx === 2) {
+                    const dep = Number(form.getFieldValue('depositAmount') || 0);
+                    const total = Number(finalPrice || 0);
+                    const maxDepositAmount = Number(selectedResource?.dynamicAttributes?.maxDepositAmount || 0);
+                    const maxDepositPercent = Number(selectedResource?.dynamicAttributes?.maxDepositPercent || 0);
+                    let cap = total > 0 ? total : Number.MAX_SAFE_INTEGER;
+                    if (maxDepositAmount > 0) {
+                        cap = Math.min(cap, maxDepositAmount);
+                    }
+                    if (maxDepositPercent > 0 && total > 0) {
+                        cap = Math.min(cap, (total * maxDepositPercent) / 100);
+                    }
+
+                    if (selectedCombo && !eligibleCombos.some(c => String(c?.id) === String(selectedCombo?.id))) {
+                        throw new Error('Combo đã chọn không còn phù hợp. Vui lòng chọn lại combo trước khi sang bước xác nhận.');
+                    }
+                    if (dep > 0 && dep > cap) {
+                        form.setFields([{ name: 'depositAmount', errors: [`Tiền cọc vượt mức cho phép (${Math.floor(cap).toLocaleString('vi-VN')}đ)`] }]);
+                        throw new Error('Tiền cọc vượt mức cho phép, không thể chuyển bước.');
+                    }
+                }
             }
             setCurrentStep(targetStep);
         } catch (error) {
-            message.error('Vui lòng hoàn thành thông tin bắt buộc trước khi chuyển bước');
+            message.error(error?.message || 'Vui lòng hoàn thành thông tin bắt buộc trước khi chuyển bước');
         }
     };
 
@@ -1875,23 +2288,37 @@ function BookingManagement() {
         setMatConfirmVisible(true);
     }, [bookings]);
 
+    const navigateToBillPayment = useCallback((bookingId, autoOpenPayment = true) => {
+        if (!bookingId) return;
+        const payload = {
+            bookingId,
+            autoOpenPayment: Boolean(autoOpenPayment),
+            ts: Date.now(),
+        };
+        try {
+            sessionStorage.setItem(BILL_NAV_STORAGE_KEY, JSON.stringify(payload));
+        } catch {
+            // ignore
+        }
+        window.dispatchEvent(new CustomEvent(BILL_NAV_EVENT, { detail: payload }));
+    }, []);
+
     // Thực sự hoàn thành sau khi đã xác nhận vật tư
     const handleConfirmComplete = useCallback(async (bookingId) => {
         try {
             await bookingAPI.complete(bookingId);
-            message.success('Hoàn thành booking. Hóa đơn đã được xuất chính thức.');
+            message.success('Hoàn thành booking. Đang chuyển sang tab Hóa đơn để thanh toán...');
             setMatConfirmVisible(false);
             setMatConfirmBooking(null);
-            // Đóng detail modal nếu đang mở
-            if (selectedBooking?.id === bookingId) {
-                setDetailVisible(false);
-                setSelectedBooking(null);
-            }
-            fetchBookingsData(true);
+
+            await fetchBookingsData(true);
+            setDetailVisible(false);
+            setSelectedBooking(null);
+            navigateToBillPayment(bookingId, true);
         } catch (error) {
             message.error('Lỗi khi hoàn thành: ' + (error.message || ''));
         }
-    }, [fetchBookingsData, selectedBooking]);
+    }, [fetchBookingsData, navigateToBillPayment]);
 
     /**
      * Handle resource selection
@@ -1899,8 +2326,10 @@ function BookingManagement() {
     const handleResourceChange = (resourceId) => {
         const resource = resources.find(r => r.id === resourceId);
         setSelectedResource(resource);
+        const defaultStrategy = String(resource?.pricingStrategy || 'HOURLY').toUpperCase();
+        setSelectedPricingStrategy(defaultStrategy);
         setMaterialAdjustments({});
-        form.setFieldsValue({ resourceId });
+        form.setFieldsValue({ resourceId, pricingStrategy: defaultStrategy });
         const currentValues = form.getFieldsValue(true);
         const clearedModuleFields = {};
         Object.keys(currentValues || {}).forEach((key) => {
@@ -1920,7 +2349,8 @@ function BookingManagement() {
      * Handle combo selection
      */
     const handleComboChange = (comboId) => {
-        const combo = eligibleCombos.find(c => String(c?.id) === String(comboId));
+        const combo = (combos || []).find(c => String(c?.id) === String(comboId))
+            || eligibleCombos.find(c => String(c?.id) === String(comboId));
         setSelectedCombo(combo);
     };
     /**
@@ -1932,9 +2362,32 @@ function BookingManagement() {
             if (fields.length > 0) {
                 await form.validateFields(fields);
             }
+
+            if (currentStep === 2) {
+                const dep = Number(form.getFieldValue('depositAmount') || 0);
+                const total = Number(finalPrice || 0);
+                const maxDepositAmount = Number(selectedResource?.dynamicAttributes?.maxDepositAmount || 0);
+                const maxDepositPercent = Number(selectedResource?.dynamicAttributes?.maxDepositPercent || 0);
+                let cap = total > 0 ? total : Number.MAX_SAFE_INTEGER;
+                if (maxDepositAmount > 0) {
+                    cap = Math.min(cap, maxDepositAmount);
+                }
+                if (maxDepositPercent > 0 && total > 0) {
+                    cap = Math.min(cap, (total * maxDepositPercent) / 100);
+                }
+
+                if (selectedCombo && !eligibleCombos.some(c => String(c?.id) === String(selectedCombo?.id))) {
+                    throw new Error('Combo đã chọn không còn phù hợp, vui lòng chọn lại trước khi tiếp tục.');
+                }
+
+                if (dep > 0 && dep > cap) {
+                    form.setFields([{ name: 'depositAmount', errors: [`Tiền cọc vượt mức cho phép (${Math.floor(cap).toLocaleString('vi-VN')}đ)`] }]);
+                    throw new Error('Tiền cọc vượt mức cho phép, vui lòng chỉnh lại để qua bước xác nhận.');
+                }
+            }
             setCurrentStep((prev) => prev + 1);
         } catch (error) {
-            message.error('Vui lòng điền đầy đủ thông tin!');
+            message.error(error?.message || 'Vui lòng điền đầy đủ thông tin!');
         }
     };
 
@@ -1953,6 +2406,7 @@ function BookingManagement() {
         setCurrentStep(0);
         form.resetFields();
         setSelectedResource(null);
+        setSelectedPricingStrategy(null);
         setStartTime(null);
         setEndTime(null);
         setSelectedCombo(null);
@@ -1975,6 +2429,7 @@ function BookingManagement() {
         setCurrentStep(0);
         form.resetFields();
         setSelectedResource(null);
+        setSelectedPricingStrategy(null);
         setStartTime(null);
         setEndTime(null);
         setSelectedCombo(null);
@@ -2036,7 +2491,7 @@ function BookingManagement() {
                 const textMap = {
                     PAID: 'Đã thanh toán',
                     PARTIALLY_PAID: 'Đã cọc một phần',
-                    PENDING: 'Đang chờ thanh toán',
+                    PENDING: 'Chưa thanh toán',
                     FAILED: 'Thanh toán thất bại',
                     UNPAID: 'Chưa thanh toán'
                 };
@@ -2058,19 +2513,7 @@ function BookingManagement() {
             key: 'status',
             width: 130,
             render: (status) => {
-                const colorMap = {
-                    PENDING: 'warning',
-                    CONFIRMED: 'success',
-                    CANCELLED: 'error',
-                    COMPLETED: 'default'
-                };
-                const textMap = {
-                    PENDING: 'Chờ xử lý',
-                    CONFIRMED: 'Đã xác nhận',
-                    CANCELLED: 'Đã hủy',
-                    COMPLETED: 'Hoàn thành'
-                };
-                return <Tag color={colorMap[status]}>{textMap[status]}</Tag>;
+                return <Tag color={BOOKING_STATUS_COLOR[status] || 'default'}>{BOOKING_STATUS_TEXT[status] || status}</Tag>;
             },
         },
         {
@@ -2096,7 +2539,18 @@ function BookingManagement() {
                 </Space>
             ),
         },
-    ], [showDetail]);
+    ], [showDetail, openInvoiceForBooking]);
+
+    const shouldShowPaymentRedirect = useMemo(() => {
+        if (!selectedBooking) return false;
+        const status = selectedBooking.status;
+        const paymentStatus = String(selectedBooking.paymentStatus || '').toUpperCase();
+        const remaining = Number(selectedBooking.remainingAmount ?? 0);
+        if (status === 'CANCELLED') return false;
+        if (paymentStatus === 'PAID') return false;
+        if (remaining <= 0) return false;
+        return ['CONFIRMED', 'COMPLETED'].includes(status);
+    }, [selectedBooking]);
 
     /**
      * Form steps configuration
@@ -2204,6 +2658,31 @@ function BookingManagement() {
                         </Select>
                     </Form.Item>
                     <Form.Item
+                        label="Chính sách tính giá"
+                        name="pricingStrategy"
+                        rules={[{ required: true, message: 'Vui lòng chọn chính sách tính giá!' }]}
+                    >
+                        <Select
+                            placeholder="Chọn chính sách tính giá cho booking này"
+                            disabled={!selectedResource}
+                            onChange={(value) => setSelectedPricingStrategy(String(value || '').toUpperCase())}
+                            options={pricingStrategyOptions.map((item) => ({
+                                value: item.value,
+                                label: `${item.label}${item.disabled ? ' (chưa sẵn sàng)' : ''}`,
+                                disabled: item.disabled,
+                            }))}
+                        />
+                    </Form.Item>
+                    {selectedPricingStrategy && (
+                        <Alert
+                            type="info"
+                            showIcon
+                            style={{ marginBottom: 16 }}
+                            message={`Đang áp dụng: ${pricingStrategyMeta[selectedPricingStrategy]?.label || selectedPricingStrategy}`}
+                            description={pricingStrategyMeta[selectedPricingStrategy]?.hint || 'Giá và điều kiện combo sẽ được tính theo lựa chọn này.'}
+                        />
+                    )}
+                    <Form.Item
                         label="Thời gian bắt đầu"
                         name="startTime"
                         rules={[
@@ -2229,7 +2708,7 @@ function BookingManagement() {
                             placeholder="Chọn thời gian bắt đầu"
                             style={{ width: '100%' }}
                             onChange={(value) => setStartTime(value)}
-                            disabled={selectedModuleCode === 'CINEMA_MODULE' && effectiveSuggestedSlots.length > 0}
+                            disabled={selectedModuleCode === 'CINEMA_MODULE' && displaySuggestedSlots.length > 0}
                             disabledDate={(current) => {
                                 // Không cho chọn ngày quá khứ (trước hôm nay)
                                 if (!current) return false;
@@ -2274,7 +2753,7 @@ function BookingManagement() {
                             placeholder="Chọn thời gian kết thúc"
                             style={{ width: '100%' }}
                             onChange={(value) => setEndTime(value)}
-                            disabled={selectedModuleCode === 'CINEMA_MODULE' && effectiveSuggestedSlots.length > 0}
+                            disabled={selectedModuleCode === 'CINEMA_MODULE' && displaySuggestedSlots.length > 0}
                             disabledDate={(current) => {
                                 // Không cho chọn trước startTime
                                 if (!current) return false;
@@ -2303,7 +2782,7 @@ function BookingManagement() {
                             style={{ marginBottom: 16 }}
                         />
                     )}
-                    {effectiveSuggestedSlots.length > 0 && (
+                    {(effectiveSuggestedSlots.length > 0 || displaySuggestedSlots.length > 0) && (
                         <Card size="small" title="Khung giờ gợi ý" style={{ marginBottom: 16 }}>
                             <Space direction="vertical" style={{ width: '100%' }} size={10}>
                                 <DatePicker
@@ -2314,17 +2793,35 @@ function BookingManagement() {
                                     disabledDate={(current) => current && current < dayjs().startOf('day')}
                                 />
                                 <Space wrap>
-                                    {effectiveSuggestedSlots.map((slot) => (
+                                    {displaySuggestedSlots.map((slot) => (
                                         <Button key={slot.key} size="small" onClick={() => applySuggestedSlot(slot)}>
                                             {slot.label}
                                         </Button>
                                     ))}
                                 </Space>
+                                {displaySuggestedSlots.length === 0 && (
+                                    <Alert
+                                        type="warning"
+                                        showIcon
+                                        message="Không còn khung giờ gợi ý khả dụng cho ngày đã chọn"
+                                        description="Hệ thống đã tự ẩn các khung giờ quá khứ hoặc bị trùng lịch. Vui lòng đổi ngày hoặc chọn thủ công."
+                                    />
+                                )}
                                 <Text type="secondary">
                                     {suggestedTimeSlots.length > 0
                                         ? 'Khung giờ do quản trị viên cấu hình cho tài nguyên này.'
                                         : 'Khung giờ gợi ý tự động dựa trên lịch sử đặt lịch phổ biến của tài nguyên.'}
                                 </Text>
+                                {availableSuggestedSlots.length < effectiveSuggestedSlots.length && (
+                                    <Text type="secondary" style={{ fontSize: 12 }}>
+                                        Đã ẩn {effectiveSuggestedSlots.length - availableSuggestedSlots.length} khung giờ không còn phù hợp (quá khứ/trùng lịch).
+                                    </Text>
+                                )}
+                                {availableSuggestedSlots.length === 0 && displaySuggestedSlots.length > 0 && (
+                                    <Text type="secondary" style={{ fontSize: 12 }}>
+                                        Đang dùng gợi ý thông minh theo ngày hiện tại vì khung cấu hình gốc không còn phù hợp.
+                                    </Text>
+                                )}
                                 {selectedModuleCode === 'CINEMA_MODULE' && (
                                     <Text type="warning">
                                         Mô-đun rạp phim: vui lòng chọn suất chiếu từ danh sách trên, không nhập tay khung giờ.
@@ -2422,10 +2919,10 @@ function BookingManagement() {
                                         const selectedQty = Number(materialAdjustments?.[record.materialId] ?? record.quantityPerBooking ?? 0);
                                         const enough = Number(record.stockQuantity || 0) >= Math.max(0, selectedQty);
                                         return (
-                                        <Tag color={enough ? 'green' : 'red'}>
-                                            {record.stockQuantity || 0} {record.unit || ''}
-                                        </Tag>
-                                    );
+                                            <Tag color={enough ? 'green' : 'red'}>
+                                                {record.stockQuantity || 0} {record.unit || ''}
+                                            </Tag>
+                                        );
                                     }
                                 },
                                 {
@@ -2480,14 +2977,14 @@ function BookingManagement() {
 
                     {/* Bill chi tiết phân theo section */}
                     {finalPrice > 0 && (() => {
-                        const serviceItems  = priceBreakdown.filter(i => !i.type || i.type === 'base');
+                        const serviceItems = priceBreakdown.filter(i => !i.type || i.type === 'base');
                         const materialItems2 = priceBreakdown.filter(i => i.type === 'material');
-                        const comboItems    = priceBreakdown.filter(i => i.type === 'combo' || i.type === 'combo-invalid');
-                        const surchargeItems= priceBreakdown.filter(i => i.type === 'surcharge' || i.type === 'custom');
+                        const comboItems = priceBreakdown.filter(i => i.type === 'combo' || i.type === 'combo-invalid');
+                        const surchargeItems = priceBreakdown.filter(i => i.type === 'surcharge' || i.type === 'custom');
                         const materialTotal = materialItems2.reduce((s, i) => s + (i.amount || 0), 0);
-                        const surchargeTotal= surchargeItems.reduce((s, i) => s + (i.amount || 0), 0);
-                        const comboTotal    = comboItems.reduce((s, i) => s + (i.amount || 0), 0);
-                        const serviceTotal  = serviceItems.reduce((s, i) => s + (i.amount || 0), 0);
+                        const surchargeTotal = surchargeItems.reduce((s, i) => s + (i.amount || 0), 0);
+                        const comboTotal = comboItems.reduce((s, i) => s + (i.amount || 0), 0);
+                        const serviceTotal = serviceItems.reduce((s, i) => s + (i.amount || 0), 0);
 
                         const BillSection = ({ label, color, bg, items, sectionTotal, showTotal }) => (
                             items.length > 0 ? (
@@ -2554,23 +3051,88 @@ function BookingManagement() {
                     })()}
 
                     <Form.Item label="Gói Combo">
+                        {bestComboSuggestion?.combo && (
+                            <Alert
+                                type="success"
+                                showIcon
+                                style={{ marginBottom: 10 }}
+                                message={`Gợi ý tốt nhất: ${bestComboSuggestion.combo.name}`}
+                                description={`Ước tính giảm ${Number(bestComboSuggestion.estimatedDiscount || 0).toLocaleString('vi-VN')}đ theo điều kiện hiện tại.`}
+                            />
+                        )}
                         <Select
                             placeholder="Chọn combo (tùy chọn)"
                             onChange={handleComboChange}
                             allowClear
                             value={selectedCombo?.id}
-                            notFoundContent="Không có combo phù hợp cho dịch vụ/giá trị hiện tại"
+                            notFoundContent="Không có combo khả dụng cho điều kiện hiện tại"
                         >
-                            {eligibleCombos.map(c => (
-                                <Option key={c.id} value={c.id}>
+                            {comboOptionDiagnostics.map(({ combo: c, applicable, reasonText, estimatedDiscount }) => (
+                                <Option key={c.id} value={c.id} disabled={!applicable}>
+                                    {bestComboSuggestion?.combo?.id === c.id ? '⭐ ' : ''}
                                     {c.name} - giảm {c.discountPercent || 0}%
                                     {Number(c.minBookingAmount || 0) > 0 ? ` | từ ${Number(c.minBookingAmount).toLocaleString('vi-VN')}đ` : ''}
                                     {Number(c.maxDiscountAmount || 0) > 0 ? ` (max ${Number(c.maxDiscountAmount).toLocaleString('vi-VN')}đ)` : ''}
+                                    {applicable && Number(estimatedDiscount || 0) > 0 ? ` | ước giảm ${Number(estimatedDiscount).toLocaleString('vi-VN')}đ` : ''}
+                                    {!applicable ? ` — Không áp dụng: ${reasonText}` : ''}
                                 </Option>
                             ))
                             }
                         </Select>
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                            Khả dụng: {comboOptionDiagnostics.filter((item) => item.applicable).length}/{comboOptionDiagnostics.length} combo.
+                            Combo không phù hợp sẽ hiển thị lý do và bị khóa chọn.
+                        </Text>
                     </Form.Item>
+                    {selectedCombo && (
+                        <Card size="small" title={`Chi tiết combo: ${selectedCombo.name}`} style={{ marginBottom: 16 }}>
+                            <Row gutter={[12, 8]}>
+                                <Col span={12}>
+                                    <Text strong>Giảm giá:</Text> {Number(selectedCombo.discountPercent || 0)}%
+                                </Col>
+                                <Col span={12}>
+                                    <Text strong>Giảm tối đa:</Text> {Number(selectedCombo.maxDiscountAmount || 0) > 0 ? `${Number(selectedCombo.maxDiscountAmount).toLocaleString('vi-VN')}đ` : 'Không giới hạn'}
+                                </Col>
+                                <Col span={12}>
+                                    <Text strong>Mức booking tối thiểu:</Text> {Number(selectedCombo.minBookingAmount || 0) > 0 ? `${Number(selectedCombo.minBookingAmount).toLocaleString('vi-VN')}đ` : 'Không yêu cầu'}
+                                </Col>
+                                <Col span={12}>
+                                    <Text strong>Loại dịch vụ áp dụng:</Text> {(selectedCombo.applicableResourceTypes || []).length > 0 ? (selectedCombo.applicableResourceTypes || []).join(', ') : 'Tất cả'}
+                                </Col>
+                                {selectedComboRule && (
+                                    <Col span={24}>
+                                        <Alert
+                                            type="info"
+                                            showIcon
+                                            message="Điều kiện áp dụng combo"
+                                            description={(
+                                                <Space wrap>
+                                                    {Number(selectedComboRule.minDurationMinutes || 0) > 0 && <Tag color="blue">Tối thiểu {Number(selectedComboRule.minDurationMinutes)} phút</Tag>}
+                                                    {Number(selectedComboRule.maxDurationMinutes || 0) > 0 && <Tag color="blue">Tối đa {Number(selectedComboRule.maxDurationMinutes)} phút</Tag>}
+                                                    {Number(selectedComboRule.minQuantity || 0) > 0 && <Tag color="geekblue">SL tối thiểu {Number(selectedComboRule.minQuantity)}</Tag>}
+                                                    {Number(selectedComboRule.maxQuantity || 0) > 0 && <Tag color="geekblue">SL tối đa {Number(selectedComboRule.maxQuantity)}</Tag>}
+                                                    {selectedComboRule.validFrom && <Tag color="purple">Từ {dayjs(selectedComboRule.validFrom).format('DD/MM/YYYY')}</Tag>}
+                                                    {selectedComboRule.validTo && <Tag color="purple">Đến {dayjs(selectedComboRule.validTo).format('DD/MM/YYYY')}</Tag>}
+                                                </Space>
+                                            )}
+                                        />
+                                    </Col>
+                                )}
+                                <Col span={24}>
+                                    <Text strong>Thành phần combo:</Text>
+                                    <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                                        {selectedComboChildItems.length > 0
+                                            ? selectedComboChildItems.map((item, idx) => (
+                                                <Tag key={`${item.itemId || item.id || idx}-${idx}`} color={String(item.itemType || '').toUpperCase() === 'COMBO' ? 'blue' : 'green'}>
+                                                    {item.name || 'Item'}{Number(item.price || 0) > 0 ? ` · ${Number(item.price).toLocaleString('vi-VN')}đ` : ''}
+                                                </Tag>
+                                            ))
+                                            : <Text type="secondary">Combo này không có thành phần chi tiết.</Text>}
+                                    </div>
+                                </Col>
+                            </Row>
+                        </Card>
+                    )}
                     <Form.Item label="Phụ phí bổ sung">
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             <Checkbox
@@ -2675,12 +3237,35 @@ function BookingManagement() {
                             </span>
                         }
                         name="depositAmount"
+                        rules={[
+                            {
+                                validator: (_, value) => {
+                                    if (value === null || value === undefined || value === '') return Promise.resolve();
+                                    const amount = Number(value);
+                                    if (Number.isNaN(amount)) {
+                                        return Promise.reject(new Error('Tiền cọc không hợp lệ'));
+                                    }
+                                    if (amount < 0) {
+                                        return Promise.reject(new Error('Tiền cọc không được âm'));
+                                    }
+                                    if (Number(finalPrice || 0) > 0 && amount > Number(finalPrice || 0)) {
+                                        return Promise.reject(new Error('Tiền cọc không được vượt tổng thanh toán tạm tính'));
+                                    }
+                                    return Promise.resolve();
+                                }
+                            }
+                        ]}
                     >
                         <InputNumber
                             style={{ width: '100%' }}
                             min={0}
-                            formatter={v => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                            parser={v => v.replace(/,/g, '')}
+                            stringMode
+                            formatter={(value) => {
+                                const normalized = String(value ?? '').replace(/[^\d]/g, '');
+                                if (!normalized) return '';
+                                return Number(normalized).toLocaleString('vi-VN');
+                            }}
+                            parser={(value) => String(value ?? '').replace(/[^\d]/g, '')}
                             addonAfter="đ"
                             placeholder="Để trống nếu không thu cọc"
                         />
@@ -2689,7 +3274,32 @@ function BookingManagement() {
                         {() => {
                             const dep = Number(form.getFieldValue('depositAmount') || 0);
                             const total = Number(finalPrice || 0);
-                            if (dep <= 0 || total <= 0) return null;
+                            const maxDepositAmount = Number(selectedResource?.dynamicAttributes?.maxDepositAmount || 0);
+                            const maxDepositPercent = Number(selectedResource?.dynamicAttributes?.maxDepositPercent || 0);
+                            let cap = total > 0 ? total : 0;
+                            if (maxDepositAmount > 0) {
+                                cap = cap > 0 ? Math.min(cap, maxDepositAmount) : maxDepositAmount;
+                            }
+                            if (maxDepositPercent > 0 && total > 0) {
+                                cap = Math.min(cap, (total * maxDepositPercent) / 100);
+                            }
+                            if (dep === 0) {
+                                return (
+                                    <div style={{ background: '#fafafa', border: '1px solid #f0f0f0', borderRadius: 8, padding: '8px 12px', marginBottom: 12 }}>
+                                        <Text type="secondary" style={{ fontSize: 12 }}>
+                                            Đang chọn <strong>không thu cọc</strong>. Bạn có thể để trống hoặc nhập 0.
+                                        </Text>
+                                        {cap > 0 && (
+                                            <div>
+                                                <Text type="secondary" style={{ fontSize: 12 }}>
+                                                    Mức cọc tối đa hiện tại: <strong>{Math.floor(cap).toLocaleString('vi-VN')}đ</strong>.
+                                                </Text>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            }
+                            if (dep < 0 || total <= 0) return null;
                             return (
                                 <div style={{ background: '#e6f4ff', border: '1px solid #91caff', borderRadius: 8, padding: '8px 12px', marginBottom: 12 }}>
                                     <Text style={{ fontSize: 12 }}>
@@ -2850,7 +3460,7 @@ function BookingManagement() {
                 >
                     Tạo đặt lịch mới
                 </Button>
-                <Button icon={<ReloadOutlined />} onClick={fetchData}>
+                <Button icon={<ReloadOutlined />} onClick={() => fetchData({ preferCache: false, force: true })}>
                     Làm mới
                 </Button>
                 <Button icon={<DownloadOutlined />} onClick={handleExportCsv}>
@@ -2935,6 +3545,9 @@ function BookingManagement() {
                         if (Object.prototype.hasOwnProperty.call(changedValues, 'resourceId')) {
                             const resource = resources.find(r => r.id === changedValues.resourceId);
                             setSelectedResource(resource || null);
+                        }
+                        if (Object.prototype.hasOwnProperty.call(changedValues, 'pricingStrategy')) {
+                            setSelectedPricingStrategy(String(changedValues.pricingStrategy || '').toUpperCase() || null);
                         }
                     }}
                 >
@@ -3028,14 +3641,16 @@ function BookingManagement() {
 
                                         {/* Chiến lược giá */}
                                         <Descriptions.Item label={<Text strong>Chiến lược giá</Text>} span={2}>
-                                            <Tag color={selectedBooking.pricingStrategy === 'HOURLY' ? 'blue' : selectedBooking.pricingStrategy === 'DAILY' ? 'purple' : 'gold'}>
+                                            <Tag color={selectedBooking.pricingStrategy === 'HOURLY' ? 'blue' : selectedBooking.pricingStrategy === 'DAILY' ? 'purple' : selectedBooking.pricingStrategy === 'SMART_FLEX' ? 'cyan' : 'gold'}>
                                                 {selectedBooking.pricingStrategy === 'HOURLY'
                                                     ? 'Theo giờ'
                                                     : selectedBooking.pricingStrategy === 'DAILY'
                                                         ? 'Theo ngày'
-                                                        : selectedBooking.pricingStrategy === 'CUSTOM_UNIT'
-                                                            ? 'Đơn vị tùy chỉnh'
-                                                            : selectedBooking.pricingStrategy}
+                                                        : selectedBooking.pricingStrategy === 'SMART_FLEX'
+                                                            ? 'Thông minh ngày/giờ'
+                                                            : selectedBooking.pricingStrategy === 'CUSTOM_UNIT'
+                                                                ? 'Đơn vị tùy chỉnh'
+                                                                : selectedBooking.pricingStrategy}
                                             </Tag>
                                         </Descriptions.Item>
 
@@ -3196,18 +3811,13 @@ function BookingManagement() {
                                                 icon={
                                                     selectedBooking.status === 'PENDING' ? <ClockCircleOutlined /> :
                                                         selectedBooking.status === 'CONFIRMED' ? <CheckCircleOutlined /> :
-                                                            selectedBooking.status === 'CANCELLED' ? <CloseCircleOutlined /> : null
+                                                            selectedBooking.status === 'CANCELLED' ? <CloseCircleOutlined /> :
+                                                                selectedBooking.status === 'COMPLETED' ? <FileDoneOutlined /> : null
                                                 }
-                                                color={
-                                                    selectedBooking.status === 'PENDING' ? 'warning' :
-                                                        selectedBooking.status === 'CONFIRMED' ? 'success' :
-                                                            selectedBooking.status === 'CANCELLED' ? 'error' : 'default'
-                                                }
+                                                color={BOOKING_STATUS_COLOR[selectedBooking.status] || 'default'}
                                                 style={{ fontSize: '14px', padding: '4px 12px' }}
                                             >
-                                                {selectedBooking.status === 'PENDING' ? 'Chờ xử lý' :
-                                                    selectedBooking.status === 'CONFIRMED' ? 'Đã xác nhận' :
-                                                        selectedBooking.status === 'CANCELLED' ? 'Đã hủy' : 'Hoàn thành'}
+                                                {BOOKING_STATUS_TEXT[selectedBooking.status] || selectedBooking.status}
                                             </Tag>
                                         </Descriptions.Item>
 
@@ -3227,6 +3837,19 @@ function BookingManagement() {
                                 label: 'Thanh toán & trạng thái',
                                 children: (
                                     <Space direction="vertical" style={{ width: '100%' }} size={14}>
+                                        <Alert
+                                            type="info"
+                                            showIcon
+                                            message="Luồng xử lý chuẩn"
+                                            description={
+                                                <div>
+                                                    <div>1) <strong>Xác nhận</strong>: chốt lịch và giữ chỗ tài nguyên.</div>
+                                                    <div>2) <strong>Hoàn thành</strong>: chốt vật tư sử dụng, xuất hóa đơn chính thức.</div>
+                                                    <div>3) <strong>Thanh toán</strong>: thực hiện ở màn Hóa đơn (VNPay/QR/Tiền mặt).</div>
+                                                    <div>4) <strong>Hủy</strong>: xử lý hoàn/giữ cọc theo lựa chọn trong popup hủy.</div>
+                                                </div>
+                                            }
+                                        />
                                         <Descriptions bordered column={1} size="small">
                                             <Descriptions.Item label="Trạng thái thanh toán">
                                                 <Tag color={selectedBooking.paymentStatus === 'PAID' ? 'success' : 'warning'}>
@@ -3267,6 +3890,18 @@ function BookingManagement() {
                                             >
                                                 Hủy đặt lịch
                                             </Button>
+                                            {shouldShowPaymentRedirect && (
+                                                <Button
+                                                    type="default"
+                                                    icon={<AuditOutlined />}
+                                                    onClick={() => {
+                                                        setDetailVisible(false);
+                                                        navigateToBillPayment(selectedBooking.id, true);
+                                                    }}
+                                                >
+                                                    Mở hóa đơn để thanh toán
+                                                </Button>
+                                            )}
                                             <Button
                                                 icon={<FileDoneOutlined />}
                                                 disabled={!(selectedBooking.status === 'CONFIRMED' || selectedBooking.status === 'PENDING')}
@@ -3324,8 +3959,8 @@ function BookingManagement() {
                                     : Number(retainDeposit || 0))
                                 : 0;
                             const retained =
-                                depositOption === 'keep'    ? dep :
-                                depositOption === 'partial' ? partialVal : 0;
+                                depositOption === 'keep' ? dep :
+                                    depositOption === 'partial' ? partialVal : 0;
                             const refunded = Math.max(dep - retained, 0);
 
                             return (
@@ -3517,7 +4152,7 @@ function BookingManagement() {
                                             : 'default'
                             }>
                                 {currentInvoice.status === 'DRAFT' ? 'Ước tính'
-                                    : currentInvoice.status === 'ISSUED' ? 'Chờ thanh toán'
+                                    : currentInvoice.status === 'ISSUED' ? 'Chưa thanh toán'
                                         : currentInvoice.status === 'PAID' ? 'Đã thanh toán'
                                             : currentInvoice.status === 'CANCELLED' ? 'Đã hủy'
                                                 : currentInvoice.status}
@@ -3644,7 +4279,6 @@ const toAssetUrl = (url) => {
 function MaterialConfirmModal({ open, booking, resources, resourceTypes, onConfirmComplete, onCancel }) {
     const [linkedMaterials, setLinkedMaterials] = useState([]);   // gắn với resource type
     const [standaloneMaterials, setStandaloneMaterials] = useState([]); // độc lập
-    const [invoice, setInvoice] = useState(null);
     const [loading, setLoading] = useState(false);
     const [completing, setCompleting] = useState(false);
 
@@ -3667,16 +4301,13 @@ function MaterialConfirmModal({ open, booking, resources, resourceTypes, onConfi
                 : Promise.resolve([]),
             // Tất cả vật tư độc lập (không gắn resource type)
             materialAPI.getAll().catch(() => []),
-            // Hóa đơn hiện tại
-            invoiceAPI.getByBookingId(booking.id).catch(() => null),
-        ]).then(([linked, all, inv]) => {
+        ]).then(([linked, all]) => {
             const activeLinked = (Array.isArray(linked) ? linked : []).filter(m => m.status !== 'INACTIVE');
             const standalone = (Array.isArray(all) ? all : [])
                 .filter(m => !m.resourceTypeId && m.status !== 'INACTIVE');
 
             setLinkedMaterials(activeLinked);
             setStandaloneMaterials(standalone);
-            setInvoice(inv);
 
             // Khởi tạo trạng thái: linked materials mặc định checked, standalone bỏ checked
             const lc = {};
@@ -3704,13 +4335,27 @@ function MaterialConfirmModal({ open, booking, resources, resourceTypes, onConfi
     const handleConfirm = async () => {
         setCompleting(true);
         try {
+            // Thêm vật tư gắn tài nguyên được xác nhận vào hóa đơn để hiển thị chi tiết
+            const linkedToAdd = linkedMaterials.filter(m => linkedChecked[m.id]?.checked);
+            for (const mat of linkedToAdd) {
+                const qty = linkedChecked[mat.id]?.qty || 1;
+                await invoiceAPI.addExtraItem(booking.id, {
+                    itemType: 'EXTRA',
+                    name: `[VT tài nguyên] ${mat.name}`,
+                    quantity: qty,
+                    unit: mat.unit || 'cái',
+                    unitPrice: Number(mat.unitPrice || 0),
+                    notes: 'Vật tư xác nhận khi hoàn thành (từ loại tài nguyên)',
+                });
+            }
+
             // Thêm vật tư độc lập được chọn vào hóa đơn
             const toAdd = standaloneMaterials.filter(m => standaloneChecked[m.id]?.checked);
             for (const mat of toAdd) {
                 const qty = standaloneChecked[mat.id]?.qty || 1;
                 await invoiceAPI.addExtraItem(booking.id, {
                     itemType: 'EXTRA',
-                    name: mat.name,
+                    name: `[VT bổ sung] ${mat.name}`,
                     quantity: qty,
                     unit: mat.unit || 'cái',
                     unitPrice: Number(mat.unitPrice || 0),

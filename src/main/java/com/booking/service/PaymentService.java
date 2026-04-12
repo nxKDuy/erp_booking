@@ -23,6 +23,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 @Service
 @Transactional
@@ -40,6 +41,8 @@ public class PaymentService {
     private final ConcurrentHashMap<String, LocalDateTime> recentEmailSendMap = new ConcurrentHashMap<>();
 
     private static final long EMAIL_DEDUP_SECONDS = 45;
+    private static final Pattern EMAIL_PATTERN = Pattern
+            .compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
 
     @Value("${vnpay.tmn-code}")
     private String vnpTmnCode;
@@ -73,7 +76,7 @@ public class PaymentService {
     public Map<String, Object> createVnpayPayment(UUID bookingId, String bankCode, String clientIp,
             String returnUrlOverride, String paymentMode, Integer depositPercent, java.math.BigDecimal depositAmount,
             boolean sendPaymentLinkEmail, String receiverEmail) {
-        Booking booking = bookingRepository.findById(bookingId)
+        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy booking: " + bookingId));
 
         if ("PAID".equalsIgnoreCase(booking.getPaymentStatus())) {
@@ -145,24 +148,33 @@ public class PaymentService {
         response.put("expiresInMinutes", Duration.between(now, expire).toMinutes());
 
         String emailTo = resolveReceiverEmail(booking, receiverEmail);
-        if (sendPaymentLinkEmail && emailTo != null) {
-            if (isDuplicateEmailRequest(booking.getId(), emailTo)) {
+        if (sendPaymentLinkEmail) {
+            if (emailTo == null) {
+                response.put("paymentLinkEmailSent", false);
+                response.put("paymentLinkEmailError", "Không tìm thấy email người nhận");
+            } else if (!isValidEmail(emailTo)) {
+                response.put("paymentLinkEmailSent", false);
+                response.put("paymentLinkEmail", emailTo);
+                response.put("paymentLinkEmailError", "Email người nhận không hợp lệ");
+            } else if (isDuplicateEmailRequest(booking.getId(), emailTo)) {
                 response.put("paymentLinkEmailSent", true);
                 response.put("paymentLinkEmail", emailTo);
                 response.put("paymentLinkEmailMessage",
                         "Link thanh toán đã được gửi gần đây. Vui lòng kiểm tra hộp thư.");
                 return response;
-            }
-            try {
-                sendVnpayPaymentLinkEmail(emailTo, booking, paymentUrl, expire, plan);
-                markEmailSent(booking.getId(), emailTo);
-                response.put("paymentLinkEmailSent", true);
-                response.put("paymentLinkEmail", emailTo);
-            } catch (Exception ex) {
-                logger.warn("Không gửi được email link thanh toán cho booking {} tới {}: {}",
-                        booking.getId(), emailTo, ex.getMessage());
-                response.put("paymentLinkEmailSent", false);
-                response.put("paymentLinkEmailError", "Không gửi được email: " + safeErrorMessage(ex));
+            } else {
+                try {
+                    sendVnpayPaymentLinkEmail(emailTo, booking, paymentUrl, expire, plan);
+                    markEmailSent(booking.getId(), emailTo);
+                    response.put("paymentLinkEmailSent", true);
+                    response.put("paymentLinkEmail", emailTo);
+                } catch (Exception ex) {
+                    logger.warn("Không gửi được email link thanh toán cho booking {} tới {}: {}",
+                            booking.getId(), emailTo, ex.getMessage());
+                    response.put("paymentLinkEmailSent", false);
+                    response.put("paymentLinkEmail", emailTo);
+                    response.put("paymentLinkEmailError", "Không gửi được email: " + safeErrorMessage(ex));
+                }
             }
         } else {
             response.put("paymentLinkEmailSent", false);
@@ -204,7 +216,8 @@ public class PaymentService {
             return response;
         }
 
-        Booking booking = bookingOpt.get();
+        Booking booking = bookingRepository.findByIdForUpdate(bookingOpt.get().getId())
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy booking: " + bookingOpt.get().getId()));
 
         long requestAmount = callbackData.getAmount();
         java.math.BigDecimal expectedPayment = (booking.getPaymentAmount() != null
@@ -292,7 +305,7 @@ public class PaymentService {
 
     public Map<String, Object> createAdminQrPayment(UUID bookingId, String paymentMode, Integer depositPercent,
             java.math.BigDecimal depositAmount) {
-        Booking booking = bookingRepository.findById(bookingId)
+        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy booking: " + bookingId));
 
         if ("PAID".equalsIgnoreCase(booking.getPaymentStatus())) {
@@ -349,7 +362,7 @@ public class PaymentService {
     }
 
     public Booking confirmQrPaid(UUID bookingId, String gatewayTxnRef) {
-        Booking booking = bookingRepository.findById(bookingId)
+        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy booking: " + bookingId));
 
         booking.setPaymentMethod("QR");
@@ -457,6 +470,13 @@ public class PaymentService {
             return booking.getCustomerEmail().trim();
         }
         return null;
+    }
+
+    private boolean isValidEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return false;
+        }
+        return EMAIL_PATTERN.matcher(email.trim()).matches();
     }
 
     private void sendVnpayPaymentLinkEmail(String toEmail, Booking booking, String paymentUrl,

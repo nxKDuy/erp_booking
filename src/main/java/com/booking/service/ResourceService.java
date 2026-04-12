@@ -67,6 +67,14 @@ public class ResourceService {
     }
 
     /**
+     * Lấy resource và khóa ghi để tránh race-condition khi tạo booking đồng thời.
+     */
+    public Resource getResourceByIdForUpdate(UUID id) {
+        return resourceRepository.findByIdForUpdate(Objects.requireNonNull(id, "ID không được null"))
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy tài nguyên với ID: " + id));
+    }
+
+    /**
      * Tạo tài nguyên mới (gán owner là user hiện tại)
      */
     public Resource createResource(ResourceRequest request) {
@@ -117,7 +125,8 @@ public class ResourceService {
 
         ResourceType resourceType = resourceTypeRepository
                 .findByCodeAndOwner_Id(request.getType(), ownerScopeService.getScopedOwnerId())
-                .orElseThrow(() -> new IllegalArgumentException("Khong tim thay loai tai nguyen: " + request.getType()));
+                .orElseThrow(
+                        () -> new IllegalArgumentException("Khong tim thay loai tai nguyen: " + request.getType()));
 
         if (!"ACTIVE".equalsIgnoreCase(resourceType.getStatus())) {
             throw new IllegalArgumentException("Loai tai nguyen dang khong hoat dong: " + resourceType.getCode());

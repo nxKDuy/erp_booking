@@ -125,7 +125,8 @@ public class MaterialService {
                 continue;
             }
             int qty = resolveRequiredQuantity(material, quantityOverrides);
-            if (qty <= 0) continue;
+            if (qty <= 0)
+                continue;
             total = total.add(unitPrice.multiply(BigDecimal.valueOf(qty)));
         }
         return total.setScale(0, java.math.RoundingMode.HALF_UP);
@@ -145,9 +146,11 @@ public class MaterialService {
 
         for (Material material : materials) {
             int qty = resolveRequiredQuantity(material, quantityOverrides);
-            if (qty <= 0) continue;
+            if (qty <= 0)
+                continue;
             BigDecimal unitPrice = material.getUnitPrice() != null ? material.getUnitPrice() : BigDecimal.ZERO;
-            BigDecimal subtotal = unitPrice.multiply(BigDecimal.valueOf(qty)).setScale(0, java.math.RoundingMode.HALF_UP);
+            BigDecimal subtotal = unitPrice.multiply(BigDecimal.valueOf(qty)).setScale(0,
+                    java.math.RoundingMode.HALF_UP);
             Map<String, Object> line = new HashMap<>();
             line.put("materialId", material.getId().toString());
             line.put("name", material.getName());
@@ -198,7 +201,8 @@ public class MaterialService {
         }
 
         if (!insufficientItems.isEmpty()) {
-            throw new RuntimeException("Không đủ vật tư AUTO_DEDUCT cho booking: " + String.join("; ", insufficientItems));
+            throw new RuntimeException(
+                    "Không đủ vật tư AUTO_DEDUCT cho booking: " + String.join("; ", insufficientItems));
         }
     }
 
@@ -326,8 +330,13 @@ public class MaterialService {
      * Lấy vật tư theo ID
      */
     public Material getMaterialById(UUID id) {
-        return materialRepository.findById(Objects.requireNonNull(id))
+        Material material = materialRepository.findById(Objects.requireNonNull(id))
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy vật tư với ID: " + id));
+        UUID ownerId = material.getOwner() != null ? material.getOwner().getId() : null;
+        if (ownerId == null || !ownerId.equals(ownerScopeService.getScopedOwnerId())) {
+            throw new RuntimeException("Bạn không có quyền truy cập vật tư này");
+        }
+        return material;
     }
 
     /**
@@ -379,30 +388,48 @@ public class MaterialService {
     /**
      * Cập nhật vật tư (bao gồm resourceType và category tùy chọn)
      */
-    public Material updateMaterial(UUID id, Material materialData, UUID resourceTypeId, UUID categoryId) {
+    public Material updateMaterial(UUID id, Material materialData,
+            UUID resourceTypeId, boolean hasResourceTypeId,
+            UUID categoryId, boolean hasCategoryId) {
         Material existing = getMaterialById(id);
-        // Cập nhật loại tài nguyên (null = gỡ liên kết)
-        if (resourceTypeId != null) {
-            resourceTypeRepository.findById(resourceTypeId).ifPresent(existing::setResourceType);
-        } else if (!materialData.equals(new Material())) {
-            // Nếu frontend gửi rõ ràng không có resourceTypeId thì gỡ liên kết
-            existing.setResourceType(null);
+        // Cập nhật loại tài nguyên: chỉ xử lý khi request có truyền resourceTypeId
+        if (hasResourceTypeId) {
+            if (resourceTypeId != null) {
+                resourceTypeRepository.findById(resourceTypeId).ifPresent(existing::setResourceType);
+            } else {
+                existing.setResourceType(null);
+            }
         }
-        // Cập nhật category
-        if (categoryId != null) {
-            materialCategoryRepository.findById(categoryId).ifPresent(existing::setMaterialCategory);
-        } else {
-            existing.setMaterialCategory(null);
+        // Cập nhật category: chỉ xử lý khi request có truyền materialCategoryId
+        if (hasCategoryId) {
+            if (categoryId != null) {
+                materialCategoryRepository.findById(categoryId).ifPresent(existing::setMaterialCategory);
+            } else {
+                existing.setMaterialCategory(null);
+            }
         }
-        if (materialData.getName() != null) existing.setName(materialData.getName());
-        if (materialData.getUnit() != null) existing.setUnit(materialData.getUnit());
-        if (materialData.getQuantityPerBooking() > 0) existing.setQuantityPerBooking(materialData.getQuantityPerBooking());
-        if (materialData.getStockQuantity() >= 0) existing.setStockQuantity(materialData.getStockQuantity());
-        if (materialData.getUnitPrice() != null) existing.setUnitPrice(materialData.getUnitPrice());
-        if (materialData.getImageUrl() != null) existing.setImageUrl(materialData.getImageUrl());
-        if (materialData.getDeductionMode() != null) existing.setDeductionMode(materialData.getDeductionMode());
-        if (materialData.getStatus() != null) existing.setStatus(materialData.getStatus());
+        if (materialData.getName() != null)
+            existing.setName(materialData.getName());
+        if (materialData.getUnit() != null)
+            existing.setUnit(materialData.getUnit());
+        if (materialData.getQuantityPerBooking() > 0)
+            existing.setQuantityPerBooking(materialData.getQuantityPerBooking());
+        if (materialData.getStockQuantity() >= 0)
+            existing.setStockQuantity(materialData.getStockQuantity());
+        if (materialData.getUnitPrice() != null)
+            existing.setUnitPrice(materialData.getUnitPrice());
+        if (materialData.getImageUrl() != null)
+            existing.setImageUrl(materialData.getImageUrl());
+        if (materialData.getDeductionMode() != null)
+            existing.setDeductionMode(materialData.getDeductionMode());
+        if (materialData.getStatus() != null)
+            existing.setStatus(materialData.getStatus());
         return materialRepository.save(existing);
+    }
+
+    /** Backward-compatible overload */
+    public Material updateMaterial(UUID id, Material materialData, UUID resourceTypeId, UUID categoryId) {
+        return updateMaterial(id, materialData, resourceTypeId, true, categoryId, true);
     }
 
     /**
@@ -455,7 +482,11 @@ public class MaterialService {
      * Lấy log trừ vật tư theo booking
      */
     public List<MaterialUsageLog> getUsageLogsByBooking(UUID bookingId) {
-        return usageLogRepository.findByBooking_Id(bookingId);
+        return usageLogRepository.findByBooking_Id(bookingId)
+                .stream()
+                .filter(log -> log.getOwner() != null
+                        && ownerScopeService.getScopedOwnerId().equals(log.getOwner().getId()))
+                .toList();
     }
 
     /**
@@ -473,6 +504,10 @@ public class MaterialService {
     public MaterialUsageLog confirmUsage(UUID logId) {
         MaterialUsageLog log = usageLogRepository.findById(logId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy log vật tư: " + logId));
+
+        if (log.getOwner() == null || !ownerScopeService.getScopedOwnerId().equals(log.getOwner().getId())) {
+            throw new RuntimeException("Bạn không có quyền xác nhận log vật tư này");
+        }
 
         if (!"PENDING_CONFIRM".equals(log.getStatus())) {
             throw new RuntimeException("Log vật tư không ở trạng thái chờ xác nhận");
@@ -511,6 +546,10 @@ public class MaterialService {
     public MaterialUsageLog skipUsage(UUID logId) {
         MaterialUsageLog log = usageLogRepository.findById(logId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy log vật tư: " + logId));
+
+        if (log.getOwner() == null || !ownerScopeService.getScopedOwnerId().equals(log.getOwner().getId())) {
+            throw new RuntimeException("Bạn không có quyền bỏ qua log vật tư này");
+        }
 
         if (!"PENDING_CONFIRM".equals(log.getStatus())) {
             throw new RuntimeException("Log vật tư không ở trạng thái chờ xác nhận");

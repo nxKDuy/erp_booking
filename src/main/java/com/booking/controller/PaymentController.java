@@ -1,8 +1,10 @@
 package com.booking.controller;
 
 import com.booking.entity.Booking;
+import com.booking.entity.SystemLog;
 import com.booking.entity.User;
 import com.booking.repository.BookingRepository;
+import com.booking.repository.SystemLogRepository;
 import com.booking.repository.UserRepository;
 import com.booking.security.JwtTokenProvider;
 import com.booking.service.PaymentRealtimeService;
@@ -13,6 +15,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -33,14 +37,17 @@ public class PaymentController {
     private final JwtTokenProvider jwtTokenProvider;
     private final UserRepository userRepository;
     private final BookingRepository bookingRepository;
+    private final SystemLogRepository systemLogRepository;
 
     public PaymentController(PaymentService paymentService, PaymentRealtimeService paymentRealtimeService,
-            JwtTokenProvider jwtTokenProvider, UserRepository userRepository, BookingRepository bookingRepository) {
+            JwtTokenProvider jwtTokenProvider, UserRepository userRepository, BookingRepository bookingRepository,
+            SystemLogRepository systemLogRepository) {
         this.paymentService = paymentService;
         this.paymentRealtimeService = paymentRealtimeService;
         this.jwtTokenProvider = jwtTokenProvider;
         this.userRepository = userRepository;
         this.bookingRepository = bookingRepository;
+        this.systemLogRepository = systemLogRepository;
     }
 
     @PostMapping("/vnpay/create")
@@ -61,6 +68,12 @@ public class PaymentController {
                     request.depositAmount(),
                     Boolean.TRUE.equals(request.sendPaymentLinkEmail()),
                     request.receiverEmail());
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("paymentMode", String.valueOf(response.get("paymentMode")));
+            details.put("amountToPay", response.get("amountToPay"));
+            details.put("paymentStatus", String.valueOf(response.get("paymentStatus")));
+            savePaymentActionLog(UUID.fromString(request.bookingId()), "PaymentCreatedVnpay", "SUCCESS",
+                    "Tạo giao dịch VNPay", details);
             return ResponseEntity.ok(response);
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(new ErrorResponse(ex.getMessage(), "PAYMENT_REQUEST_INVALID"));
@@ -78,7 +91,18 @@ public class PaymentController {
 
     @GetMapping("/vnpay/ipn")
     public ResponseEntity<Map<String, String>> vnpayIpn(@RequestParam Map<String, String> params) {
-        return ResponseEntity.ok(paymentService.processVnpayIpn(params));
+        Map<String, String> result = paymentService.processVnpayIpn(params);
+        String txnRef = params.get("vnp_TxnRef");
+        if (txnRef != null) {
+            bookingRepository.findByPaymentTxnRef(txnRef).ifPresent(booking -> {
+                Map<String, Object> details = new LinkedHashMap<>();
+                details.put("txnRef", txnRef);
+                details.put("rspCode", result.get("RspCode"));
+                savePaymentActionLog(booking.getId(), "PaymentIpnProcessed", "SUCCESS",
+                        "Nhận callback IPN", details);
+            });
+        }
+        return ResponseEntity.ok(result);
     }
 
     @GetMapping("/vnpay/return")
@@ -88,11 +112,18 @@ public class PaymentController {
 
     @PostMapping("/qr/create")
     public ResponseEntity<?> createQrPayment(@RequestBody QrCreateRequest request) {
-        return ResponseEntity.ok(paymentService.createAdminQrPayment(
+        Map<String, Object> response = paymentService.createAdminQrPayment(
                 UUID.fromString(request.bookingId()),
                 request.paymentMode(),
                 request.depositPercent(),
-                request.depositAmount()));
+                request.depositAmount());
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("paymentMode", String.valueOf(response.get("paymentMode")));
+        details.put("amountToPay", response.get("amountToPay"));
+        details.put("paymentStatus", String.valueOf(response.get("paymentStatus")));
+        savePaymentActionLog(UUID.fromString(request.bookingId()), "PaymentCreatedQr", "SUCCESS",
+                "Tạo thanh toán QR", details);
+        return ResponseEntity.ok(response);
     }
 
     @PutMapping("/qr/{bookingId}/confirm")
@@ -102,6 +133,12 @@ public class PaymentController {
 
         String gatewayTxnRef = body != null ? body.getOrDefault("gatewayTxnRef", "MANUAL_QR") : "MANUAL_QR";
         Booking booking = paymentService.confirmQrPaid(UUID.fromString(bookingId), gatewayTxnRef);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("gatewayTxnRef", gatewayTxnRef);
+        details.put("paymentStatus", booking.getPaymentStatus());
+        details.put("remainingAmount", booking.getRemainingAmount());
+        savePaymentActionLog(booking.getId(), "PaymentConfirmedQr", "SUCCESS",
+                "Xác nhận QR đã thanh toán", details);
         return ResponseEntity.ok(booking);
     }
 
@@ -164,6 +201,48 @@ public class PaymentController {
             return realIp;
         }
         return request.getRemoteAddr();
+    }
+
+    private void savePaymentActionLog(UUID bookingId, String event, String status, String message,
+            Map<String, Object> extraDetails) {
+        try {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            String actorUsername = (authentication != null && authentication.getName() != null)
+                    ? authentication.getName()
+                    : "SYSTEM";
+            String actorRole = "SYSTEM";
+            User actor = null;
+            if (!"SYSTEM".equals(actorUsername)) {
+                actor = userRepository.findByUsername(actorUsername).orElse(null);
+                if (actor != null && actor.getRoles() != null) {
+                    actorRole = actor.getRoles().stream()
+                            .map(role -> role.getName())
+                            .filter(role -> "ROLE_ADMIN".equals(role) || "ROLE_STAFF".equals(role))
+                            .findFirst()
+                            .orElse("SYSTEM");
+                }
+            }
+
+            SystemLog log = new SystemLog("PAYMENT", "PaymentController", event, message, status);
+            log.setBookingId(bookingId);
+
+            Booking booking = bookingRepository.findById(bookingId).orElse(null);
+            if (booking != null && booking.getOwner() != null) {
+                log.setOwner(booking.getOwner());
+            }
+
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("actorUsername", actorUsername);
+            details.put("actorRole", actorRole);
+            details.put("bookingId", bookingId != null ? bookingId.toString() : null);
+            if (extraDetails != null) {
+                details.putAll(extraDetails);
+            }
+            log.setDetails(details);
+            systemLogRepository.save(log);
+        } catch (Exception ex) {
+            logger.warn("Không ghi được payment log cho booking {}: {}", bookingId, ex.getMessage());
+        }
     }
 
     public record VnpayCreateRequest(String bookingId, String bankCode, String returnUrl, String paymentMode,

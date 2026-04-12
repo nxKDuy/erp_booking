@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Form, Input, Button, Typography, Space, Tabs, Divider, message, Avatar, Row, Col, Switch, Alert, Tag } from 'antd';
+import { Card, Form, Input, Button, Typography, Space, Tabs, Divider, message, Avatar, Row, Col, Tag } from 'antd';
 import { UserOutlined, LockOutlined, MailOutlined, PhoneOutlined, SaveOutlined } from '@ant-design/icons';
-import { authAPI, userAPI, getUser, setUser } from '../../services/api';
+import { userAPI, getUser, setUser } from '../../services/api';
 
 const { Title, Text } = Typography;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
@@ -18,15 +18,11 @@ const resolveAvatarUrl = (avatar) => {
 const UserSettings = () => {
     const [profileForm] = Form.useForm();
     const [passwordForm] = Form.useForm();
-    const [registrationForm] = Form.useForm();
     const [messageApi, contextHolder] = message.useMessage();
     const [profileUser, setProfileUser] = useState(getUser());
     const [avatarFile, setAvatarFile] = useState(null);
     const [loading, setLoading] = useState(false);
     const [passwordLoading, setPasswordLoading] = useState(false);
-    const [registrationLoading, setRegistrationLoading] = useState(false);
-
-    const isAdmin = profileUser?.roles?.includes('ROLE_ADMIN');
 
     useEffect(() => {
         // Điền thông tin user hiện tại vào form

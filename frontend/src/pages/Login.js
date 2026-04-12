@@ -16,6 +16,8 @@ const Login = () => {
 
     // Kiểm tra nếu đã đăng nhập
     useEffect(() => {
+        document.title = 'Đăng nhập | Đặt lịch dịch vụ';
+
         const token = getToken();
         const user = getUser();
 
