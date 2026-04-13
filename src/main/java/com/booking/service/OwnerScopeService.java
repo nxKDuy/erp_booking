@@ -57,4 +57,36 @@ public class OwnerScopeService {
     public UUID getScopedOwnerId() {
         return getScopedOwner().getId();
     }
-}
+
+    public boolean isAdmin(User user) {
+        if (user == null || user.getRoles() == null) {
+            return false;
+        }
+        return user.getRoles().stream()
+                .map(Role::getName)
+                .anyMatch("ROLE_ADMIN"::equals);
+    }
+
+    public boolean isStaff(User user) {
+        if (user == null || user.getRoles() == null) {
+            return false;
+        }
+        return user.getRoles().stream()
+                .map(Role::getName)
+                .anyMatch("ROLE_STAFF"::equals);
+    }
+
+    public void requireAdmin() {
+        User currentUser = getCurrentUser();
+        if (!isAdmin(currentUser)) {
+            throw new RuntimeException("Bạn không có quyền thực hiện thao tác quản trị");
+        }
+    }
+
+    public void requireOperator() {
+        User currentUser = getCurrentUser();
+        if (!(isAdmin(currentUser) || isStaff(currentUser))) {
+            throw new RuntimeException("Bạn không có quyền thực hiện thao tác vận hành");
+        }
+    }
+}

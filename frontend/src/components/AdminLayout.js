@@ -52,6 +52,17 @@ const { Title, Text } = Typography;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
 const BILL_NAV_EVENT = 'navigate-to-bill-payment';
 const ADMIN_PAGE_STORAGE_KEY = 'booking.admin.currentPage';
+const ADMIN_HASH_PREFIX = '#/admin/';
+
+const parsePageFromHash = () => {
+    if (typeof window === 'undefined') return null;
+    const rawHash = window.location.hash || '';
+    if (!rawHash.startsWith(ADMIN_HASH_PREFIX)) return null;
+    const parsed = rawHash.slice(ADMIN_HASH_PREFIX.length).trim();
+    return parsed || null;
+};
+
+const toAdminHash = (page) => `${ADMIN_HASH_PREFIX}${page}`;
 
 const resolveAvatarUrl = (avatar) => {
     if (!avatar) return undefined;
@@ -76,6 +87,8 @@ const AdminLayout = () => {
     // Trang hiện tại đang hiển thị
     const [currentPage, setCurrentPage] = useState(() => {
         try {
+            const fromHash = parsePageFromHash();
+            if (fromHash) return fromHash;
             return localStorage.getItem(ADMIN_PAGE_STORAGE_KEY) || 'dashboard';
         } catch {
             return 'dashboard';
@@ -226,24 +239,9 @@ const AdminLayout = () => {
             label: 'Hóa đơn',
         },
         {
-            key: 'resources',
-            icon: <AppstoreOutlined />,
-            label: 'Tài nguyên',
-        },
-        {
             key: 'resource-timeline',
             icon: <ThunderboltOutlined />,
             label: 'Lịch tài nguyên',
-        },
-        {
-            key: 'combos',
-            icon: <GiftOutlined />,
-            label: 'Gói dịch vụ',
-        },
-        {
-            key: 'materials',
-            icon: <InboxOutlined />,
-            label: 'Vật tư',
         },
     ];
 
@@ -269,7 +267,25 @@ const AdminLayout = () => {
         } catch {
             // ignore storage errors
         }
+
+        if (typeof window !== 'undefined') {
+            const targetHash = toAdminHash(currentPage);
+            if (window.location.hash !== targetHash) {
+                window.location.hash = targetHash;
+            }
+        }
     }, [currentPage]);
+
+    useEffect(() => {
+        const handleHashChange = () => {
+            const nextPage = parsePageFromHash();
+            if (!nextPage) return;
+            setCurrentPage((prev) => (prev === nextPage ? prev : nextPage));
+        };
+
+        window.addEventListener('hashchange', handleHashChange);
+        return () => window.removeEventListener('hashchange', handleHashChange);
+    }, []);
 
     useEffect(() => {
         const handleNavigateToBillPayment = () => {
@@ -316,7 +332,7 @@ const AdminLayout = () => {
 
     // Render nội dung trang theo menu được chọn
     const renderContent = () => {
-        const forbiddenForStaff = ['resource-types', 'decorators', 'workforce', 'logs'];
+        const forbiddenForStaff = ['resources', 'resource-types', 'combos', 'decorators', 'materials', 'workforce', 'logs'];
         const forbiddenForUser = ['resources', 'resource-types', 'combos', 'decorators', 'materials', 'workforce', 'logs', 'bills'];
 
         const blockedForCurrentRole = isAdmin

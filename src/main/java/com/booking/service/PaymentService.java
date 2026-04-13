@@ -37,6 +37,7 @@ public class PaymentService {
     private final PaymentPlanStrategyProvider paymentPlanStrategyProvider;
     private final EmailService emailService;
     private final PaymentRealtimeService paymentRealtimeService;
+    private final OwnerScopeService ownerScopeService;
     private final VnpayCallbackAdapter vnpayCallbackAdapter = new VnpayCallbackAdapter();
     private final ConcurrentHashMap<String, LocalDateTime> recentEmailSendMap = new ConcurrentHashMap<>();
 
@@ -66,16 +67,19 @@ public class PaymentService {
     private String qrAccountName;
 
     public PaymentService(BookingRepository bookingRepository, PaymentPlanStrategyProvider paymentPlanStrategyProvider,
-            EmailService emailService, PaymentRealtimeService paymentRealtimeService) {
+            EmailService emailService, PaymentRealtimeService paymentRealtimeService,
+            OwnerScopeService ownerScopeService) {
         this.bookingRepository = bookingRepository;
         this.paymentPlanStrategyProvider = paymentPlanStrategyProvider;
         this.emailService = emailService;
         this.paymentRealtimeService = paymentRealtimeService;
+        this.ownerScopeService = ownerScopeService;
     }
 
     public Map<String, Object> createVnpayPayment(UUID bookingId, String bankCode, String clientIp,
             String returnUrlOverride, String paymentMode, Integer depositPercent, java.math.BigDecimal depositAmount,
             boolean sendPaymentLinkEmail, String receiverEmail) {
+        ownerScopeService.requireOperator();
         Booking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy booking: " + bookingId));
 
@@ -305,6 +309,7 @@ public class PaymentService {
 
     public Map<String, Object> createAdminQrPayment(UUID bookingId, String paymentMode, Integer depositPercent,
             java.math.BigDecimal depositAmount) {
+        ownerScopeService.requireOperator();
         Booking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy booking: " + bookingId));
 
@@ -362,6 +367,7 @@ public class PaymentService {
     }
 
     public Booking confirmQrPaid(UUID bookingId, String gatewayTxnRef) {
+        ownerScopeService.requireOperator();
         Booking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy booking: " + bookingId));
 

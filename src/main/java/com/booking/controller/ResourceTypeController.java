@@ -5,6 +5,7 @@ import com.booking.repository.ResourceTypeRepository;
 import com.booking.service.OwnerScopeService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -32,7 +33,7 @@ public class ResourceTypeController {
     @GetMapping
     public ResponseEntity<List<ResourceType>> getAll() {
         List<ResourceType> types = resourceTypeRepository.findByStatusAndOwner_Id("ACTIVE",
-            ownerScopeService.getScopedOwnerId());
+                ownerScopeService.getScopedOwnerId());
         return ResponseEntity.ok(types);
     }
 
@@ -60,8 +61,10 @@ public class ResourceTypeController {
      * Tạo loại tài nguyên mới (gán owner)
      */
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> create(@RequestBody ResourceType resourceType) {
-        if (resourceTypeRepository.existsByCodeAndOwner_Id(resourceType.getCode(), ownerScopeService.getScopedOwnerId())) {
+        if (resourceTypeRepository.existsByCodeAndOwner_Id(resourceType.getCode(),
+                ownerScopeService.getScopedOwnerId())) {
             Map<String, String> error = new HashMap<>();
             error.put("message", "Mã loại tài nguyên đã tồn tại");
             return ResponseEntity.badRequest().body(error);
@@ -76,6 +79,7 @@ public class ResourceTypeController {
      * Cập nhật loại tài nguyên
      */
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> update(@PathVariable UUID id, @RequestBody ResourceType resourceType) {
         return resourceTypeRepository.findById(id)
                 .map(existing -> {
@@ -98,6 +102,7 @@ public class ResourceTypeController {
      * Xóa loại tài nguyên (soft delete)
      */
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> delete(@PathVariable UUID id) {
         return resourceTypeRepository.findById(id)
                 .map(existing -> {

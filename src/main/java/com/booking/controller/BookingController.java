@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -113,6 +114,7 @@ public class BookingController {
      * PUT /api/bookings/{id}/confirm - Xác nhận booking
      */
     @PutMapping("/{id}/confirm")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<Booking> confirmBooking(@PathVariable String id) {
         try {
             UUID uuid = UUID.fromString(id);
@@ -130,6 +132,7 @@ public class BookingController {
      * Body (optional): { "reason": "...", "retainDeposit": 50000 }
      */
     @PutMapping("/{id}/cancel")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> cancelBooking(
             @PathVariable String id,
             @RequestBody(required = false) java.util.Map<String, Object> body) {
@@ -154,6 +157,7 @@ public class BookingController {
      * Trigger trừ vật tư tiêu hao qua Observer Pattern
      */
     @PutMapping("/{id}/complete")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> completeBooking(@PathVariable String id) {
         try {
             UUID uuid = UUID.fromString(id);
@@ -171,6 +175,7 @@ public class BookingController {
      * DELETE /api/bookings/{id} - Xóa booking vĩnh viễn
      */
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> deleteBooking(@PathVariable String id) {
         try {
             UUID uuid = UUID.fromString(id);

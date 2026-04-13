@@ -31,6 +31,7 @@ public class DataSeeder {
                         ResourceRepository resourceRepository,
                         ComboRepository comboRepository,
                         MaterialRepository materialRepository,
+                        MaterialCategoryRepository materialCategoryRepository,
                         BookingRepository bookingRepository,
                         InvoiceRepository invoiceRepository,
                         SystemLogRepository systemLogRepository,
@@ -292,12 +293,16 @@ public class DataSeeder {
                                                                 "https://picsum.photos/seed/spa-vip-4/1200/800"))));
                                 spaVip = resourceRepository.save(spaVip);
 
+                                Map<String, MaterialCategory> defaultMaterialCategories = ensureDefaultMaterialCategories(
+                                                admin, materialCategoryRepository);
+
                                 // Materials
                                 Material water = new Material("Nước suối", "chai", 2, "AUTO_DEDUCT");
                                 water.setStockQuantity(120);
                                 water.setUnitPrice(new BigDecimal("8000"));
                                 water.setImageUrl("https://picsum.photos/seed/material-water-main/800/600");
                                 water.setResourceType(meetingType);
+                                water.setMaterialCategory(defaultMaterialCategories.get("Đồ uống"));
                                 water.setOwner(admin);
                                 materialRepository.save(water);
 
@@ -306,6 +311,7 @@ public class DataSeeder {
                                 towel.setUnitPrice(new BigDecimal("5000"));
                                 towel.setImageUrl("https://picsum.photos/seed/material-towel-main/800/600");
                                 towel.setResourceType(spaType);
+                                towel.setMaterialCategory(defaultMaterialCategories.get("Vật tư phòng"));
                                 towel.setOwner(admin);
                                 materialRepository.save(towel);
 
@@ -315,6 +321,7 @@ public class DataSeeder {
                                 footballBall.setUnitPrice(new BigDecimal("220000"));
                                 footballBall.setImageUrl("https://picsum.photos/seed/material-football-ball/800/600");
                                 footballBall.setResourceType(footballType);
+                                footballBall.setMaterialCategory(defaultMaterialCategories.get("Dụng cụ thể thao"));
                                 footballBall.setOwner(admin);
                                 materialRepository.save(footballBall);
 
@@ -323,6 +330,7 @@ public class DataSeeder {
                                 projectorCable.setUnitPrice(new BigDecimal("45000"));
                                 projectorCable.setImageUrl("https://picsum.photos/seed/material-hdmi-cable/800/600");
                                 projectorCable.setResourceType(meetingType);
+                                projectorCable.setMaterialCategory(defaultMaterialCategories.get("Thiết bị hỗ trợ"));
                                 projectorCable.setOwner(admin);
                                 materialRepository.save(projectorCable);
 
@@ -331,6 +339,7 @@ public class DataSeeder {
                                 aromaOil.setUnitPrice(new BigDecimal("68000"));
                                 aromaOil.setImageUrl("https://picsum.photos/seed/material-aroma-oil/800/600");
                                 aromaOil.setResourceType(spaType);
+                                aromaOil.setMaterialCategory(defaultMaterialCategories.get("Vật tư xác nhận"));
                                 aromaOil.setOwner(admin);
                                 materialRepository.save(aromaOil);
 
@@ -513,7 +522,8 @@ public class DataSeeder {
                                                 "Da seed du lieu day du cho admin: resource types, resources, materials, bookings, invoices, combos, logs");
                         }
 
-                        seedMultiDomainCatalog(admin, resourceTypeRepository, resourceRepository, materialRepository);
+                        seedMultiDomainCatalog(admin, resourceTypeRepository, resourceRepository, materialRepository,
+                                        materialCategoryRepository);
 
                         seedVarietyBookingsIfNeeded(admin, resourceRepository, bookingRepository, invoiceRepository);
                         seedComboCatalog(admin, comboRepository, resourceRepository);
@@ -930,7 +940,8 @@ public class DataSeeder {
         private static void seedMultiDomainCatalog(User owner,
                         ResourceTypeRepository resourceTypeRepository,
                         ResourceRepository resourceRepository,
-                        MaterialRepository materialRepository) {
+                        MaterialRepository materialRepository,
+                        MaterialCategoryRepository materialCategoryRepository) {
 
                 ensureResourceTypeAndSampleResource(
                                 owner,
@@ -1260,7 +1271,8 @@ public class DataSeeder {
                                 new BigDecimal("980000"));
 
                 backfillResourceMedia(owner, resourceRepository);
-                seedMaterialSamplesForCatalog(owner, resourceTypeRepository, resourceRepository, materialRepository);
+                seedMaterialSamplesForCatalog(owner, resourceTypeRepository, resourceRepository, materialRepository,
+                                materialCategoryRepository);
 
                 System.out.println("Da cap nhat catalog da linh vuc ERP (core + module) thanh cong");
         }
@@ -1301,33 +1313,53 @@ public class DataSeeder {
                         User owner,
                         ResourceTypeRepository resourceTypeRepository,
                         ResourceRepository resourceRepository,
-                        MaterialRepository materialRepository) {
+                        MaterialRepository materialRepository,
+                        MaterialCategoryRepository materialCategoryRepository) {
                 List<Resource> resources = resourceRepository.findByOwner_Id(owner.getId());
                 Map<String, Resource> firstResourceByType = new HashMap<>();
                 for (Resource resource : resources) {
                         firstResourceByType.putIfAbsent(resource.getType(), resource);
                 }
 
+                Map<String, MaterialCategory> defaultCategories = ensureDefaultMaterialCategories(owner,
+                                materialCategoryRepository);
+
                 ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
                                 "CINEMA_SCREEN",
                                 "Bắp rang bơ", "hộp", 2, "CONFIRM_REQUIRED", new BigDecimal("35000"),
-                                "https://picsum.photos/seed/material-popcorn/800/600");
+                                "https://picsum.photos/seed/material-popcorn/800/600",
+                                defaultCategories.get("Đồ uống"));
                 ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
                                 "CLINIC_ROOM",
                                 "Khẩu trang y tế", "cái", 2, "AUTO_DEDUCT", new BigDecimal("3000"),
-                                "https://picsum.photos/seed/material-mask/800/600");
+                                "https://picsum.photos/seed/material-mask/800/600",
+                                defaultCategories.get("Vật tư y tế"));
                 ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
                                 "HOTEL_SUITE",
                                 "Bộ amenities", "bộ", 1, "AUTO_DEDUCT", new BigDecimal("45000"),
-                                "https://picsum.photos/seed/material-amenities/800/600");
+                                "https://picsum.photos/seed/material-amenities/800/600",
+                                defaultCategories.get("Vật tư phòng"));
                 ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
                                 "SPORT_COURT",
                                 "Lưới thi đấu", "bộ", 1, "CONFIRM_REQUIRED", new BigDecimal("180000"),
-                                "https://picsum.photos/seed/material-sport-net/800/600");
+                                "https://picsum.photos/seed/material-sport-net/800/600",
+                                defaultCategories.get("Dụng cụ thể thao"));
                 ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
                                 "EVENT_STAGE",
                                 "Micro không dây", "bộ", 1, "CONFIRM_REQUIRED", new BigDecimal("320000"),
-                                "https://picsum.photos/seed/material-wireless-mic/800/600");
+                                "https://picsum.photos/seed/material-wireless-mic/800/600",
+                                defaultCategories.get("Thiết bị hỗ trợ"));
+
+                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
+                                "MEETING_SUITE",
+                                "Bút laser trình chiếu", "cái", 1, "CONFIRM_REQUIRED", new BigDecimal("210000"),
+                                "https://picsum.photos/seed/material-laser-pointer/800/600",
+                                defaultCategories.get("Vật tư xác nhận"));
+                ensureMaterialForType(owner, resourceTypeRepository, materialRepository, firstResourceByType,
+                                "HOTEL_SUITE",
+                                "Áo choàng tắm cao cấp", "cái", 1, "CONFIRM_REQUIRED", new BigDecimal("125000"),
+                                "https://picsum.photos/seed/material-bathrobe/800/600",
+                                defaultCategories.get("Vật tư xác nhận"));
 
                 List<Material> allMaterials = materialRepository.findByOwner_IdOrderByCreatedAtDesc(owner.getId());
                 for (Material material : allMaterials) {
@@ -1350,7 +1382,8 @@ public class DataSeeder {
                         int quantityPerBooking,
                         String deductionMode,
                         BigDecimal unitPrice,
-                        String imageUrl) {
+                        String imageUrl,
+                        MaterialCategory category) {
                 Resource sampleResource = firstResourceByType.get(typeCode);
                 if (sampleResource == null) {
                         return;
@@ -1376,8 +1409,60 @@ public class DataSeeder {
                 material.setUnitPrice(unitPrice);
                 material.setImageUrl(imageUrl);
                 material.setResourceType(resourceType);
+                material.setMaterialCategory(category);
                 material.setOwner(owner);
                 materialRepository.save(material);
+        }
+
+        private static Map<String, MaterialCategory> ensureDefaultMaterialCategories(
+                        User owner,
+                        MaterialCategoryRepository materialCategoryRepository) {
+                Map<String, MaterialCategory> categoriesByName = new HashMap<>();
+                List<MaterialCategory> existing = materialCategoryRepository
+                                .findByOwner_IdOrderBySortOrderAscNameAsc(owner.getId());
+                for (MaterialCategory category : existing) {
+                        categoriesByName.put(category.getName(), category);
+                }
+
+                upsertMaterialCategory(owner, materialCategoryRepository, categoriesByName,
+                                "Đồ uống", "Nước uống, snack, thực phẩm nhẹ", "#1677ff", "🥤", 1);
+                upsertMaterialCategory(owner, materialCategoryRepository, categoriesByName,
+                                "Dụng cụ thể thao", "Bóng, lưới, phụ kiện luyện tập", "#52c41a", "⚽", 2);
+                upsertMaterialCategory(owner, materialCategoryRepository, categoriesByName,
+                                "Vật tư phòng", "Khăn, amenities, đồ dùng tiêu hao", "#722ed1", "🧴", 3);
+                upsertMaterialCategory(owner, materialCategoryRepository, categoriesByName,
+                                "Thiết bị hỗ trợ", "Micro, cáp, phụ kiện kỹ thuật", "#fa8c16", "🎤", 4);
+                upsertMaterialCategory(owner, materialCategoryRepository, categoriesByName,
+                                "Vật tư y tế", "Khẩu trang, găng tay, vật tư phòng khám", "#13c2c2", "🩺", 5);
+                upsertMaterialCategory(owner, materialCategoryRepository, categoriesByName,
+                                "Vật tư xác nhận", "Vật tư cần xác nhận sử dụng trước khi trừ", "#f5222d", "✅", 6);
+
+                return categoriesByName;
+        }
+
+        private static void upsertMaterialCategory(
+                        User owner,
+                        MaterialCategoryRepository materialCategoryRepository,
+                        Map<String, MaterialCategory> categoriesByName,
+                        String name,
+                        String description,
+                        String color,
+                        String icon,
+                        int sortOrder) {
+                MaterialCategory category = categoriesByName.get(name);
+                if (category == null) {
+                        category = new MaterialCategory();
+                        category.setOwner(owner);
+                }
+
+                category.setName(name);
+                category.setDescription(description);
+                category.setColor(color);
+                category.setIcon(icon);
+                category.setSortOrder(sortOrder);
+
+                MaterialCategory saved = materialCategoryRepository.save(category);
+                categoriesByName.put(name, saved);
         }
 
         private static void ensureResourceTypeAndSampleResource(

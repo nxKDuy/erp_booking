@@ -38,14 +38,17 @@ public class InvoiceService {
     private final InvoiceRepository invoiceRepository;
     private final MaterialRepository materialRepository;
     private final MaterialUsageLogRepository materialUsageLogRepository;
+    private final OwnerScopeService ownerScopeService;
 
     @Autowired
     public InvoiceService(InvoiceRepository invoiceRepository,
             MaterialRepository materialRepository,
-            MaterialUsageLogRepository materialUsageLogRepository) {
+            MaterialUsageLogRepository materialUsageLogRepository,
+            OwnerScopeService ownerScopeService) {
         this.invoiceRepository = invoiceRepository;
         this.materialRepository = materialRepository;
         this.materialUsageLogRepository = materialUsageLogRepository;
+        this.ownerScopeService = ownerScopeService;
     }
 
     // ===================================================================
@@ -464,6 +467,7 @@ public class InvoiceService {
 
     @Transactional
     public Invoice removeExtraItem(UUID bookingId, int lineIndex) {
+        ownerScopeService.requireAdmin();
         Invoice inv = invoiceRepository.findByBookingId(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy hóa đơn"));
 

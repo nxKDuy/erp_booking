@@ -5,6 +5,7 @@ import com.booking.repository.MaterialCategoryRepository;
 import com.booking.service.OwnerScopeService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -46,6 +47,7 @@ public class MaterialCategoryController {
     }
 
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> create(@RequestBody MaterialCategory body) {
         try {
             body.setOwner(ownerScopeService.getScopedOwner());
@@ -59,6 +61,7 @@ public class MaterialCategoryController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> update(@PathVariable String id, @RequestBody MaterialCategory body) {
         try {
             MaterialCategory existing = requireOwnedCategory(UUID.fromString(id));
@@ -74,6 +77,7 @@ public class MaterialCategoryController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> delete(@PathVariable String id) {
         try {
             MaterialCategory existing = requireOwnedCategory(UUID.fromString(id));

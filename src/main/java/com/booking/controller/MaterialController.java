@@ -1,6 +1,7 @@
 package com.booking.controller;
 
 import com.booking.entity.Material;
+import com.booking.entity.SystemLog;
 import com.booking.entity.MaterialUsageLog;
 import com.booking.service.MaterialService;
 import org.slf4j.Logger;
@@ -8,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -104,6 +106,7 @@ public class MaterialController {
      * loại tài nguyên nào).
      */
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> createMaterial(@RequestBody Map<String, Object> body) {
         try {
             Material material = buildMaterialFromBody(body);
@@ -128,6 +131,7 @@ public class MaterialController {
      * PUT /api/materials/{id} - Cập nhật vật tư
      */
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> updateMaterial(@PathVariable String id, @RequestBody Map<String, Object> body) {
         try {
             UUID uuid = UUID.fromString(id);
@@ -162,6 +166,7 @@ public class MaterialController {
      * DELETE /api/materials/{id} - Xóa vật tư
      */
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> deleteMaterial(@PathVariable String id) {
         try {
             UUID uuid = UUID.fromString(id);
@@ -178,6 +183,7 @@ public class MaterialController {
      * POST /api/materials/{id}/image - Upload ảnh vật tư
      */
     @PostMapping(path = "/{id}/image", consumes = { "multipart/form-data" })
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> uploadMaterialImage(
             @PathVariable String id,
             @RequestParam("file") MultipartFile file) {
@@ -218,9 +224,19 @@ public class MaterialController {
     }
 
     /**
+     * GET /api/materials/history - Lịch sử thay đổi vật tư
+     */
+    @GetMapping("/history")
+    public ResponseEntity<List<SystemLog>> getMaterialHistory(
+            @RequestParam(value = "limit", required = false, defaultValue = "200") int limit) {
+        return ResponseEntity.ok(materialService.getMaterialHistory(limit));
+    }
+
+    /**
      * PUT /api/materials/usage/{logId}/confirm - Xác nhận trừ vật tư
      */
     @PutMapping("/usage/{logId}/confirm")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> confirmUsage(@PathVariable String logId) {
         try {
             UUID uuid = UUID.fromString(logId);
@@ -237,6 +253,7 @@ public class MaterialController {
      * PUT /api/materials/usage/{logId}/skip - Bỏ qua vật tư (khách không sử dụng)
      */
     @PutMapping("/usage/{logId}/skip")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> skipUsage(@PathVariable String logId) {
         try {
             UUID uuid = UUID.fromString(logId);

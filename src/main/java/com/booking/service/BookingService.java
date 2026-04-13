@@ -318,6 +318,7 @@ public class BookingService {
      * @param retainDeposit Số tiền cọc giữ lại (null = hoàn toàn bộ)
      */
     public Booking cancelBookingWithDeposit(UUID id, String reason, java.math.BigDecimal retainDeposit) {
+        ownerScopeService.requireOperator();
         Booking booking = getBookingById(id);
 
         if ("CANCELLED".equals(booking.getStatus())) {
@@ -370,6 +371,7 @@ public class BookingService {
      * Xác nhận booking
      */
     public Booking confirmBooking(UUID id) {
+        ownerScopeService.requireOperator();
         Booking booking = getBookingById(id);
         booking.setStatus("CONFIRMED");
         Booking savedBooking = bookingRepository.save(booking);
@@ -392,6 +394,7 @@ public class BookingService {
      * - Vật tư CONFIRM_REQUIRED → tạo log chờ xác nhận
      */
     public Booking completeBooking(UUID id) {
+        ownerScopeService.requireOperator();
         Booking booking = getBookingById(id);
 
         if ("COMPLETED".equals(booking.getStatus())) {
@@ -466,6 +469,7 @@ public class BookingService {
      * Xóa booking vĩnh viễn khỏi database
      */
     public void deleteBooking(UUID id) {
+        ownerScopeService.requireAdmin();
         Booking booking = getBookingById(id);
         bookingRepository.delete(booking);
         logger.info("Deleted booking: {}", id);

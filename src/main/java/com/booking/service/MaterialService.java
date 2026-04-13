@@ -6,6 +6,7 @@ import com.booking.repository.MaterialRepository;
 import com.booking.repository.MaterialUsageLogRepository;
 import com.booking.repository.ResourceRepository;
 import com.booking.repository.ResourceTypeRepository;
+import com.booking.repository.SystemLogRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +19,7 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +54,7 @@ public class MaterialService {
     private final ResourceRepository resourceRepository;
     private final OwnerScopeService ownerScopeService;
     private final MaterialCategoryRepository materialCategoryRepository;
+    private final SystemLogRepository systemLogRepository;
 
     @Value("${app.upload.dir:uploads/resources}")
     private String uploadDir;
@@ -62,13 +65,15 @@ public class MaterialService {
             ResourceTypeRepository resourceTypeRepository,
             ResourceRepository resourceRepository,
             OwnerScopeService ownerScopeService,
-            MaterialCategoryRepository materialCategoryRepository) {
+            MaterialCategoryRepository materialCategoryRepository,
+            SystemLogRepository systemLogRepository) {
         this.materialRepository = materialRepository;
         this.usageLogRepository = usageLogRepository;
         this.resourceTypeRepository = resourceTypeRepository;
         this.resourceRepository = resourceRepository;
         this.ownerScopeService = ownerScopeService;
         this.materialCategoryRepository = materialCategoryRepository;
+        this.systemLogRepository = systemLogRepository;
     }
 
     /**
@@ -347,6 +352,7 @@ public class MaterialService {
      * @param categoryId     ID danh mục vật tư, có thể null
      */
     public Material createMaterial(Material material, UUID resourceTypeId, UUID categoryId) {
+        ownerScopeService.requireAdmin();
         // Gán loại tài nguyên (tùy chọn)
         if (resourceTypeId != null) {
             ResourceType resourceType = resourceTypeRepository.findById(resourceTypeId)
@@ -377,6 +383,18 @@ public class MaterialService {
         String rtName = saved.getResourceType() != null ? saved.getResourceType().getName() : "Độc lập";
         logger.info("Tạo vật tư '{}' — loại tài nguyên: {} (mode: {})",
                 saved.getName(), rtName, saved.getDeductionMode());
+
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("action", "MATERIAL_CREATED");
+        details.put("materialId", saved.getId());
+        details.put("materialName", saved.getName());
+        details.put("stockBefore", 0);
+        details.put("stockAfter", saved.getStockQuantity());
+        details.put("quantityPerBooking", saved.getQuantityPerBooking());
+        details.put("deductionMode", saved.getDeductionMode());
+        details.put("resourceType", saved.getResourceTypeName());
+        details.put("materialCategory", saved.getMaterialCategoryName());
+        logMaterialHistory("MaterialCreated", "Tạo mới vật tư", saved, details, "SUCCESS");
         return saved;
     }
 
@@ -391,7 +409,16 @@ public class MaterialService {
     public Material updateMaterial(UUID id, Material materialData,
             UUID resourceTypeId, boolean hasResourceTypeId,
             UUID categoryId, boolean hasCategoryId) {
+        ownerScopeService.requireAdmin();
         Material existing = getMaterialById(id);
+        int stockBefore = Math.max(0, existing.getStockQuantity());
+        String nameBefore = existing.getName();
+        String modeBefore = existing.getDeductionMode();
+        Integer quantityBefore = existing.getQuantityPerBooking();
+        BigDecimal priceBefore = existing.getUnitPrice();
+        String categoryBefore = existing.getMaterialCategoryName();
+        String resourceTypeBefore = existing.getResourceTypeName();
+        String statusBefore = existing.getStatus();
         // Cập nhật loại tài nguyên: chỉ xử lý khi request có truyền resourceTypeId
         if (hasResourceTypeId) {
             if (resourceTypeId != null) {
@@ -424,7 +451,33 @@ public class MaterialService {
             existing.setDeductionMode(materialData.getDeductionMode());
         if (materialData.getStatus() != null)
             existing.setStatus(materialData.getStatus());
-        return materialRepository.save(existing);
+        Material saved = materialRepository.save(existing);
+
+        int stockAfter = Math.max(0, saved.getStockQuantity());
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("action", "MATERIAL_UPDATED");
+        details.put("materialId", saved.getId());
+        details.put("materialName", saved.getName());
+        details.put("stockBefore", stockBefore);
+        details.put("stockAfter", stockAfter);
+        details.put("stockDelta", stockAfter - stockBefore);
+        details.put("quantityPerBookingBefore", quantityBefore);
+        details.put("quantityPerBookingAfter", saved.getQuantityPerBooking());
+        details.put("deductionModeBefore", modeBefore);
+        details.put("deductionModeAfter", saved.getDeductionMode());
+        details.put("unitPriceBefore", priceBefore);
+        details.put("unitPriceAfter", saved.getUnitPrice());
+        details.put("nameBefore", nameBefore);
+        details.put("nameAfter", saved.getName());
+        details.put("statusBefore", statusBefore);
+        details.put("statusAfter", saved.getStatus());
+        details.put("resourceTypeBefore", resourceTypeBefore);
+        details.put("resourceTypeAfter", saved.getResourceTypeName());
+        details.put("materialCategoryBefore", categoryBefore);
+        details.put("materialCategoryAfter", saved.getMaterialCategoryName());
+
+        logMaterialHistory("MaterialUpdated", "Cập nhật vật tư", saved, details, "SUCCESS");
+        return saved;
     }
 
     /** Backward-compatible overload */
@@ -436,6 +489,7 @@ public class MaterialService {
      * Cập nhật vật tư (overload cũ)
      */
     public Material updateMaterial(UUID id, Material materialData) {
+        ownerScopeService.requireAdmin();
         Material existing = getMaterialById(id);
 
         if (materialData.getName() != null)
@@ -469,9 +523,33 @@ public class MaterialService {
      * Xóa vật tư
      */
     public void deleteMaterial(UUID id) {
+        ownerScopeService.requireAdmin();
         Material material = getMaterialById(id);
+
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("action", "MATERIAL_DELETED");
+        details.put("materialId", material.getId());
+        details.put("materialName", material.getName());
+        details.put("stockBefore", material.getStockQuantity());
+        details.put("stockAfter", 0);
+        details.put("quantityPerBooking", material.getQuantityPerBooking());
+        details.put("deductionMode", material.getDeductionMode());
+        details.put("resourceType", material.getResourceTypeName());
+        details.put("materialCategory", material.getMaterialCategoryName());
+        logMaterialHistory("MaterialDeleted", "Xóa vật tư", material, details, "SUCCESS");
+
         materialRepository.delete(material);
         logger.info("Deleted material: {}", id);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SystemLog> getMaterialHistory(int limit) {
+        int safeLimit = Math.max(1, Math.min(limit <= 0 ? 200 : limit, 1000));
+        return systemLogRepository
+                .findByTypeAndOwner_IdOrderByCreatedAtDesc("MATERIAL", ownerScopeService.getScopedOwnerId())
+                .stream()
+                .limit(safeLimit)
+                .toList();
     }
 
     // ===================================================================
@@ -502,6 +580,7 @@ public class MaterialService {
      * Trừ stock thực tế khi admin xác nhận khách đã sử dụng
      */
     public MaterialUsageLog confirmUsage(UUID logId) {
+        ownerScopeService.requireOperator();
         MaterialUsageLog log = usageLogRepository.findById(logId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy log vật tư: " + logId));
 
@@ -514,6 +593,7 @@ public class MaterialService {
         }
 
         Material material = log.getMaterial();
+        int stockBefore = Math.max(0, material.getStockQuantity());
 
         int requiredQty = Math.max(0, log.getQuantityUsed());
         int currentStock = Math.max(0, material.getStockQuantity());
@@ -536,6 +616,20 @@ public class MaterialService {
                 material.getName(), log.getQuantityUsed(), material.getUnit(),
                 log.getBooking().getId());
 
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("action", "MATERIAL_USAGE_CONFIRMED");
+        details.put("logId", saved.getId());
+        details.put("bookingId", saved.getBooking() != null ? saved.getBooking().getId() : null);
+        details.put("materialId", material.getId());
+        details.put("materialName", material.getName());
+        details.put("quantityUsed", saved.getQuantityUsed());
+        details.put("stockBefore", stockBefore);
+        details.put("stockAfter", material.getStockQuantity());
+        details.put("stockDelta", material.getStockQuantity() - stockBefore);
+        details.put("deductionMode", saved.getDeductionMode());
+        details.put("statusAfter", saved.getStatus());
+        logMaterialHistory("MaterialUsageConfirmed", "Xác nhận trừ vật tư", material, details, "SUCCESS");
+
         return saved;
     }
 
@@ -544,6 +638,7 @@ public class MaterialService {
      * Khách không sử dụng → không trừ stock
      */
     public MaterialUsageLog skipUsage(UUID logId) {
+        ownerScopeService.requireOperator();
         MaterialUsageLog log = usageLogRepository.findById(logId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy log vật tư: " + logId));
 
@@ -563,13 +658,54 @@ public class MaterialService {
         logger.info("⏭️ Bỏ qua vật tư '{}' (khách không sử dụng) - booking {}",
                 log.getMaterial().getName(), log.getBooking().getId());
 
+        Material material = log.getMaterial();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("action", "MATERIAL_USAGE_SKIPPED");
+        details.put("logId", saved.getId());
+        details.put("bookingId", saved.getBooking() != null ? saved.getBooking().getId() : null);
+        details.put("materialId", material != null ? material.getId() : null);
+        details.put("materialName", material != null ? material.getName() : null);
+        details.put("quantityUsed", saved.getQuantityUsed());
+        details.put("stockBefore", material != null ? material.getStockQuantity() : null);
+        details.put("stockAfter", material != null ? material.getStockQuantity() : null);
+        details.put("stockDelta", 0);
+        details.put("deductionMode", saved.getDeductionMode());
+        details.put("statusAfter", saved.getStatus());
+        logMaterialHistory("MaterialUsageSkipped", "Bỏ qua trừ vật tư", material, details, "SUCCESS");
+
         return saved;
+    }
+
+    private void logMaterialHistory(String event, String message, Material material, Map<String, Object> details,
+            String status) {
+        try {
+            SystemLog log = new SystemLog("MATERIAL", "MaterialService", event, message, status);
+            log.setOwner(ownerScopeService.getScopedOwner());
+
+            Map<String, Object> mergedDetails = details != null ? new LinkedHashMap<>(details) : new LinkedHashMap<>();
+            User actor = ownerScopeService.getCurrentUser();
+            if (actor != null) {
+                mergedDetails.put("actorUsername", actor.getUsername());
+                mergedDetails.put("actorRole",
+                        actor.getRoles().stream().findFirst().map(Role::getName).orElse("UNKNOWN"));
+            }
+            if (material != null) {
+                mergedDetails.putIfAbsent("materialId", material.getId());
+                mergedDetails.putIfAbsent("materialName", material.getName());
+            }
+
+            log.setDetails(mergedDetails);
+            systemLogRepository.save(log);
+        } catch (Exception ex) {
+            logger.warn("Không thể ghi material history log: {}", ex.getMessage());
+        }
     }
 
     /**
      * Upload ảnh đại diện vật tư.
      */
     public Material uploadMaterialImage(UUID id, MultipartFile file) {
+        ownerScopeService.requireAdmin();
         if (file == null || file.isEmpty()) {
             throw new RuntimeException("File ảnh không hợp lệ");
         }

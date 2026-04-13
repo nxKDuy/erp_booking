@@ -78,6 +78,7 @@ public class ResourceService {
      * Tạo tài nguyên mới (gán owner là user hiện tại)
      */
     public Resource createResource(ResourceRequest request) {
+        ownerScopeService.requireAdmin();
         ResourceType resourceType = resolveAndValidateResourceType(request);
 
         Resource resource = new Resource();
@@ -98,6 +99,7 @@ public class ResourceService {
      * Cập nhật tài nguyên
      */
     public Resource updateResource(UUID id, ResourceRequest request) {
+        ownerScopeService.requireAdmin();
         Resource resource = getResourceById(id);
         ResourceType resourceType = resolveAndValidateResourceType(request);
 
@@ -140,6 +142,7 @@ public class ResourceService {
      * Xóa tài nguyên
      */
     public void deleteResource(UUID id) {
+        ownerScopeService.requireAdmin();
         resourceRepository.deleteById(Objects.requireNonNull(id, "ID không được null"));
     }
 
@@ -161,6 +164,7 @@ public class ResourceService {
      * Upload ảnh cho resource
      */
     public Resource uploadResourceImage(UUID id, MultipartFile file) {
+        ownerScopeService.requireAdmin();
         if (file == null || file.isEmpty()) {
             throw new RuntimeException("File ảnh không hợp lệ");
         }
@@ -197,6 +201,7 @@ public class ResourceService {
      * Upload nhiều ảnh cho resource và lưu vào imageGallery
      */
     public Resource uploadResourceImages(UUID id, MultipartFile[] files) {
+        ownerScopeService.requireAdmin();
         if (files == null || files.length == 0) {
             throw new RuntimeException("Danh sách ảnh trống");
         }

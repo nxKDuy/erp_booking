@@ -5,6 +5,7 @@ import com.booking.entity.Invoice;
 import com.booking.service.InvoiceService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -30,12 +31,14 @@ public class InvoiceController {
 
     /** GET /api/invoices - Tất cả hóa đơn */
     @GetMapping
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<List<Invoice>> getAllInvoices() {
         return ResponseEntity.ok(invoiceService.getAllInvoices());
     }
 
     /** GET /api/invoices/{id} - Hóa đơn theo ID */
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> getById(@PathVariable String id) {
         try {
             return invoiceService.getById(UUID.fromString(id))
@@ -48,6 +51,7 @@ public class InvoiceController {
 
     /** GET /api/invoices/by-booking/{bookingId} - Hóa đơn của booking */
     @GetMapping("/by-booking/{bookingId}")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> getByBookingId(@PathVariable String bookingId) {
         try {
             return invoiceService.getByBookingId(UUID.fromString(bookingId))
@@ -63,6 +67,7 @@ public class InvoiceController {
      * Thêm vật tư/dịch vụ ngoài vào hóa đơn đang diễn ra.
      */
     @PostMapping("/by-booking/{bookingId}/extra-items")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> addExtraItem(
             @PathVariable String bookingId,
             @RequestBody AddExtraItemRequest req) {
@@ -79,6 +84,7 @@ public class InvoiceController {
      * Xóa 1 dòng vật tư ngoài (chỉ EXTRA).
      */
     @DeleteMapping("/by-booking/{bookingId}/extra-items/{lineIndex}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> removeExtraItem(
             @PathVariable String bookingId,
             @PathVariable int lineIndex) {
@@ -95,6 +101,7 @@ public class InvoiceController {
      * Đánh dấu hóa đơn đã thanh toán đầy đủ.
      */
     @PutMapping("/by-booking/{bookingId}/mark-paid")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> markPaid(@PathVariable String bookingId) {
         try {
             Invoice inv = invoiceService.markPaid(UUID.fromString(bookingId));
@@ -110,6 +117,7 @@ public class InvoiceController {
      * Body (optional): { "amount": 500000, "notes": "..." }
      */
     @PutMapping("/by-booking/{bookingId}/mark-paid-cash")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> markPaidCash(
             @PathVariable String bookingId,
             @RequestBody(required = false) Map<String, Object> body) {
@@ -135,6 +143,7 @@ public class InvoiceController {
      * Body (optional): { "retainAmount": 50000, "reason": "..." }
      */
     @PutMapping("/by-booking/{bookingId}/cancel")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> cancelInvoice(
             @PathVariable String bookingId,
             @RequestBody(required = false) Map<String, Object> body) {

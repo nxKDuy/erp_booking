@@ -108,6 +108,9 @@ const toAbsoluteAssetUrl = (url) => {
  * - Minute-accurate duration
  */
 function BookingManagement() {
+    const currentUser = getUser();
+    const isAdmin = currentUser?.roles?.includes('ROLE_ADMIN');
+
     const [form] = Form.useForm();
     const [bookings, setBookings] = useState([]);
     const [resources, setResources] = useState([]);
@@ -3478,38 +3481,40 @@ function BookingManagement() {
                         </Button>
                     </Badge>
                 )}
-                <Button
-                    danger
-                    icon={<DeleteOutlined />}
-                    disabled={selectedRowKeys.length === 0}
-                    onClick={async () => {
-                        Modal.confirm({
-                            title: 'Xác nhận xóa',
-                            content: `Bạn có chắc muốn xóa ${selectedRowKeys.length} đặt lịch đã chọn?`,
-                            okText: 'Xóa',
-                            okType: 'danger',
-                            cancelText: 'Hủy',
-                            onOk: async () => {
-                                try {
-                                    await Promise.all(selectedRowKeys.map(id => bookingAPI.delete(id)));
-                                    message.success(`Đã xóa ${selectedRowKeys.length} đặt lịch`);
-                                    setSelectedRowKeys([]);
-                                    fetchBookingsData(false);
-                                } catch (error) {
-                                    message.error('Lỗi khi xóa: ' + error.message);
+                {isAdmin && (
+                    <Button
+                        danger
+                        icon={<DeleteOutlined />}
+                        disabled={selectedRowKeys.length === 0}
+                        onClick={async () => {
+                            Modal.confirm({
+                                title: 'Xác nhận xóa',
+                                content: `Bạn có chắc muốn xóa ${selectedRowKeys.length} đặt lịch đã chọn?`,
+                                okText: 'Xóa',
+                                okType: 'danger',
+                                cancelText: 'Hủy',
+                                onOk: async () => {
+                                    try {
+                                        await Promise.all(selectedRowKeys.map(id => bookingAPI.delete(id)));
+                                        message.success(`Đã xóa ${selectedRowKeys.length} đặt lịch`);
+                                        setSelectedRowKeys([]);
+                                        fetchBookingsData(false);
+                                    } catch (error) {
+                                        message.error('Lỗi khi xóa: ' + error.message);
+                                    }
                                 }
-                            }
-                        });
-                    }}
-                >
-                    Xóa đã chọn ({selectedRowKeys.length})
-                </Button>
+                            });
+                        }}
+                    >
+                        Xóa đã chọn ({selectedRowKeys.length})
+                    </Button>
+                )}
             </Space>
 
             {/* Table */}
             <Table
                 className="booking-table-compact"
-                rowSelection={rowSelection}
+                rowSelection={isAdmin ? rowSelection : undefined}
                 columns={columns}
                 dataSource={filteredBookings}
                 rowKey="id"

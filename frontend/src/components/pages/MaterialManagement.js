@@ -40,6 +40,21 @@ const sortByRecentFirst = (items = []) => {
     });
 };
 
+const normalizeHistoryAction = (record) => {
+    const action = record?.details?.action || record?.event || '';
+    const map = {
+        MATERIAL_CREATED: 'Tạo vật tư',
+        MATERIAL_UPDATED: 'Cập nhật vật tư',
+        MATERIAL_DELETED: 'Xóa vật tư',
+        MATERIAL_USAGE_CONFIRMED: 'Xác nhận trừ vật tư',
+        MATERIAL_USAGE_SKIPPED: 'Bỏ qua trừ vật tư',
+        MATERIAL_AUTO_DEDUCTED: 'Tự động trừ khi hoàn thành',
+        MATERIAL_AUTO_DEDUCT_INSUFFICIENT: 'Không đủ tồn kho khi tự động trừ',
+        MATERIAL_PENDING_CONFIRM: 'Chờ xác nhận sử dụng',
+    };
+    return map[action] || record?.message || action || 'Cập nhật';
+};
+
 /**
  * Trang Quản lý Vật tư (Material Management)
  * - Tab 1: Danh sách vật tư (CRUD)
@@ -49,6 +64,7 @@ const MaterialManagement = () => {
     const [materials, setMaterials] = useState([]);
     const [resourceTypes, setResourceTypes] = useState([]);
     const [pendingLogs, setPendingLogs] = useState([]);
+    const [historyLogs, setHistoryLogs] = useState([]);
     const [categories, setCategories] = useState([]);
     const [loading, setLoading] = useState(false);
     const [modalVisible, setModalVisible] = useState(false);
@@ -71,16 +87,18 @@ const MaterialManagement = () => {
     const loadData = async () => {
         setLoading(true);
         try {
-            const [materialsData, typesData, pendingData, catData] = await Promise.all([
+            const [materialsData, typesData, pendingData, catData, historyData] = await Promise.all([
                 materialAPI.getAll(),
                 resourceTypeAPI.getAll(),
                 materialAPI.getPending(),
                 materialCategoryAPI.getAll().catch(() => []),
+                materialAPI.getHistory(300).catch(() => []),
             ]);
             setMaterials(sortByRecentFirst(Array.isArray(materialsData) ? materialsData : []));
             setResourceTypes(typesData || []);
             setPendingLogs(sortByRecentFirst(Array.isArray(pendingData) ? pendingData : []));
             setCategories(Array.isArray(catData) ? catData : []);
+            setHistoryLogs(sortByRecentFirst(Array.isArray(historyData) ? historyData : []));
         } catch (err) {
             message.error('Lỗi tải dữ liệu: ' + err.message);
         } finally {
@@ -198,7 +216,7 @@ const MaterialManagement = () => {
     };
 
     const handleExportCsv = () => {
-        const rowsSource = activeTab === 'pending' ? pendingLogs : materials;
+        const rowsSource = activeTab === 'pending' ? pendingLogs : activeTab === 'history' ? historyLogs : materials;
         if (!rowsSource.length) {
             message.warning('Không có dữ liệu để xuất CSV');
             return;
@@ -214,16 +232,28 @@ const MaterialManagement = () => {
                 status: r.status,
                 createdAt: r.createdAt,
             }))
-            : rowsSource.map((r) => ({
-                id: r.id,
-                name: r.name,
-                unit: r.unit,
-                quantityPerBooking: r.quantityPerBooking,
-                stockQuantity: r.stockQuantity,
-                unitPrice: Number(r.unitPrice || 0),
-                deductionMode: r.deductionMode,
-                status: r.status,
-            }));
+            : activeTab === 'history'
+                ? rowsSource.map((r) => ({
+                    id: r.id,
+                    action: normalizeHistoryAction(r),
+                    materialName: r?.details?.materialName || '-',
+                    stockBefore: r?.details?.stockBefore ?? '',
+                    stockAfter: r?.details?.stockAfter ?? '',
+                    stockDelta: r?.details?.stockDelta ?? '',
+                    actor: r?.details?.actorUsername || r?.actorUsername || 'SYSTEM',
+                    status: r.status,
+                    createdAt: r.createdAt,
+                }))
+                : rowsSource.map((r) => ({
+                    id: r.id,
+                    name: r.name,
+                    unit: r.unit,
+                    quantityPerBooking: r.quantityPerBooking,
+                    stockQuantity: r.stockQuantity,
+                    unitPrice: Number(r.unitPrice || 0),
+                    deductionMode: r.deductionMode,
+                    status: r.status,
+                }));
 
         const headers = Object.keys(rows[0]);
         const csv = [
@@ -244,7 +274,7 @@ const MaterialManagement = () => {
     };
 
     const handlePrint = () => {
-        const rowsSource = activeTab === 'pending' ? pendingLogs : materials;
+        const rowsSource = activeTab === 'pending' ? pendingLogs : activeTab === 'history' ? historyLogs : materials;
         const w = window.open('', '_blank', 'width=1000,height=700');
         if (!w) {
             message.error('Trình duyệt chặn popup in báo cáo');
@@ -255,13 +285,28 @@ const MaterialManagement = () => {
             ? rowsSource.map((r, i) => `
                 <tr><td>${i + 1}</td><td>${r.materialName || ''}</td><td>${r.quantityUsed || 0}</td><td>${r.resourceName || ''}</td><td>${r.customerName || ''}</td><td>${r.status || ''}</td></tr>
             `).join('')
-            : rowsSource.map((r, i) => `
+            : activeTab === 'history'
+                ? rowsSource.map((r, i) => `
+                <tr>
+                    <td>${i + 1}</td>
+                    <td>${normalizeHistoryAction(r)}</td>
+                    <td>${r?.details?.materialName || '-'}</td>
+                    <td>${r?.details?.stockBefore ?? ''}</td>
+                    <td>${r?.details?.stockAfter ?? ''}</td>
+                    <td>${r?.details?.stockDelta ?? ''}</td>
+                    <td>${r?.details?.actorUsername || r?.actorUsername || 'SYSTEM'}</td>
+                    <td>${r.status || ''}</td>
+                </tr>
+            `).join('')
+                : rowsSource.map((r, i) => `
                 <tr><td>${i + 1}</td><td>${r.name || ''}</td><td>${r.unit || ''}</td><td>${r.quantityPerBooking || 0}</td><td>${r.stockQuantity || 0}</td><td>${Number(r.unitPrice || 0).toLocaleString('vi-VN')}đ</td><td>${r.status || ''}</td></tr>
             `).join('');
 
         const header = activeTab === 'pending'
             ? '<tr><th>#</th><th>Vật tư</th><th>SL dùng</th><th>Tài nguyên</th><th>Khách hàng</th><th>Trạng thái</th></tr>'
-            : '<tr><th>#</th><th>Tên</th><th>Đơn vị</th><th>SL/Booking</th><th>Tồn kho</th><th>Đơn giá</th><th>Trạng thái</th></tr>';
+            : activeTab === 'history'
+                ? '<tr><th>#</th><th>Hành động</th><th>Vật tư</th><th>Tồn trước</th><th>Tồn sau</th><th>Chênh lệch</th><th>Người thao tác</th><th>Trạng thái</th></tr>'
+                : '<tr><th>#</th><th>Tên</th><th>Đơn vị</th><th>SL/Booking</th><th>Tồn kho</th><th>Đơn giá</th><th>Trạng thái</th></tr>';
 
         w.document.write(`
             <html><head><title>Báo cáo vật tư</title>
@@ -306,9 +351,12 @@ const MaterialManagement = () => {
             title: 'Tên vật tư',
             dataIndex: 'name',
             key: 'name',
+            width: 320,
             render: (text, record) => (
-                <span>
-                    <Text strong>{text}</Text>
+                <span style={{ display: 'inline-flex', flexDirection: 'column', maxWidth: 300 }}>
+                    <Tooltip title={text}>
+                        <Text strong style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>{text}</Text>
+                    </Tooltip>
                     {record.materialCategoryName && (
                         <Tag
                             color={categories.find(c => c.id === record.materialCategoryId)?.color || 'default'}
@@ -400,6 +448,61 @@ const MaterialManagement = () => {
                     </Popconfirm>
                 </Space>
             ),
+        },
+    ];
+
+    const historyColumns = [
+        {
+            title: 'Hành động',
+            key: 'action',
+            width: 260,
+            render: (_, record) => <Text strong>{normalizeHistoryAction(record)}</Text>,
+        },
+        {
+            title: 'Vật tư',
+            key: 'materialName',
+            width: 240,
+            render: (_, record) => record?.details?.materialName || '-',
+        },
+        {
+            title: 'Tồn kho',
+            key: 'stockChange',
+            width: 170,
+            render: (_, record) => {
+                const before = record?.details?.stockBefore;
+                const after = record?.details?.stockAfter;
+                const delta = Number(record?.details?.stockDelta ?? 0);
+                const color = delta > 0 ? '#52c41a' : delta < 0 ? '#f5222d' : '#595959';
+                return (
+                    <Space direction="vertical" size={0}>
+                        <Text>{before ?? '-'} → {after ?? '-'}</Text>
+                        <Text style={{ color, fontSize: 12 }}>{delta > 0 ? `+${delta}` : `${delta}`}</Text>
+                    </Space>
+                );
+            },
+        },
+        {
+            title: 'Người thao tác',
+            key: 'actor',
+            width: 160,
+            render: (_, record) => record?.details?.actorUsername || record?.actorUsername || 'SYSTEM',
+        },
+        {
+            title: 'Thời gian',
+            dataIndex: 'createdAt',
+            key: 'createdAt',
+            width: 180,
+            render: (val) => val ? new Date(val).toLocaleString('vi-VN') : '-',
+        },
+        {
+            title: 'Trạng thái',
+            dataIndex: 'status',
+            key: 'status',
+            width: 120,
+            render: (status) => {
+                const color = status === 'SUCCESS' ? 'green' : status === 'FAILED' ? 'red' : 'blue';
+                return <Tag color={color}>{status || 'N/A'}</Tag>;
+            },
         },
     ];
 
@@ -511,6 +614,7 @@ const MaterialManagement = () => {
                             rowKey="id"
                             loading={loading}
                             pagination={{ pageSize: 10 }}
+                            scroll={{ x: 1200 }}
                             locale={{
                                 emptyText: <Empty description="Chưa có vật tư nào" />
                             }}
@@ -536,6 +640,22 @@ const MaterialManagement = () => {
                             pagination={{ pageSize: 10 }}
                             locale={{
                                 emptyText: <Empty description="Không có vật tư nào chờ xác nhận" />
+                            }}
+                        />
+                    </Card>
+                </TabPane>
+
+                <TabPane tab={<span>Lịch sử thay đổi</span>} key="history">
+                    <Card title={<Title level={5} style={{ margin: 0 }}>Lịch sử thay đổi vật tư</Title>}>
+                        <Table
+                            columns={historyColumns}
+                            dataSource={historyLogs}
+                            rowKey="id"
+                            loading={loading}
+                            pagination={{ pageSize: 10 }}
+                            scroll={{ x: 980 }}
+                            locale={{
+                                emptyText: <Empty description="Chưa có lịch sử thay đổi" />
                             }}
                         />
                     </Card>

@@ -474,6 +474,7 @@ export const materialAPI = {
     },
     getUsageLogs: (bookingId) => fetchAPI(`/api/materials/usage/${bookingId}`),
     getPending: () => fetchAPI('/api/materials/pending'),
+    getHistory: (limit = 200) => fetchAPI(`/api/materials/history?limit=${limit}`),
     confirmUsage: (logId) => fetchAPI(`/api/materials/usage/${logId}/confirm`, {
         method: 'PUT',
     }),

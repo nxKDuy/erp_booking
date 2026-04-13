@@ -125,24 +125,53 @@ public class MaterialDeductionObserver implements BookingObserver {
                         usageLogRepository.save(log);
 
                         autoDeducted++;
+                        saveMaterialActionLog(
+                                booking,
+                                material,
+                                "MaterialAutoDeducted",
+                                "Tự động trừ vật tư khi hoàn thành booking",
+                                "SUCCESS",
+                                Map.of(
+                                        "action", "MATERIAL_AUTO_DEDUCTED",
+                                        "bookingId", booking.getId(),
+                                        "quantityUsed", requiredQty,
+                                        "stockBefore", stockQty,
+                                        "stockAfter", material.getStockQuantity(),
+                                        "stockDelta", material.getStockQuantity() - stockQty,
+                                        "deductionMode", material.getDeductionMode()));
                         logger.info("  ✅ AUTO_DEDUCT: '{}' -{} {} (còn {} {})",
-                            material.getName(), requiredQty,
+                                material.getName(), requiredQty,
                                 material.getUnit(), material.getStockQuantity(), material.getUnit());
                     } else {
                         insufficientStock++;
                         logger.warn("  ⚠️ AUTO_DEDUCT: '{}' KHÔNG ĐỦ TỒN KHO (cần {} {}, có {} {})",
-                            material.getName(), requiredQty,
+                                material.getName(), requiredQty,
                                 material.getUnit(), material.getStockQuantity(), material.getUnit());
 
                         // Vẫn tạo log với status WARNING
                         MaterialUsageLog log = new MaterialUsageLog(
                                 material, booking,
-                            requiredQty,
+                                requiredQty,
                                 "INSUFFICIENT_STOCK", "AUTO_DEDUCT");
                         if (booking.getOwner() != null) {
                             log.setOwner(booking.getOwner());
                         }
                         usageLogRepository.save(log);
+
+                        saveMaterialActionLog(
+                                booking,
+                                material,
+                                "MaterialAutoDeductInsufficient",
+                                "Không đủ tồn kho để tự động trừ vật tư",
+                                "FAILED",
+                                Map.of(
+                                        "action", "MATERIAL_AUTO_DEDUCT_INSUFFICIENT",
+                                        "bookingId", booking.getId(),
+                                        "quantityRequired", requiredQty,
+                                        "stockBefore", stockQty,
+                                        "stockAfter", stockQty,
+                                        "stockDelta", 0,
+                                        "deductionMode", material.getDeductionMode()));
                     }
 
                 } else if ("CONFIRM_REQUIRED".equals(material.getDeductionMode())) {
@@ -157,16 +186,31 @@ public class MaterialDeductionObserver implements BookingObserver {
                     usageLogRepository.save(log);
 
                     pendingConfirm++;
+                    saveMaterialActionLog(
+                            booking,
+                            material,
+                            "MaterialPendingConfirm",
+                            "Ghi nhận vật tư chờ xác nhận sử dụng",
+                            "PENDING",
+                            Map.of(
+                                    "action", "MATERIAL_PENDING_CONFIRM",
+                                    "bookingId", booking.getId(),
+                                    "quantityUsed", requiredQty,
+                                    "stockBefore", material.getStockQuantity(),
+                                    "stockAfter", material.getStockQuantity(),
+                                    "stockDelta", 0,
+                                    "deductionMode", material.getDeductionMode()));
                     logger.info("  ⏳ CONFIRM_REQUIRED: '{}' {} {} → chờ xác nhận",
                             material.getName(), requiredQty, material.getUnit());
                 }
             }
 
             // Ghi SystemLog
-                    saveSystemLog(booking, autoDeducted, pendingConfirm, insufficientStock, skippedByAdjustment, materials.size());
+            saveSystemLog(booking, autoDeducted, pendingConfirm, insufficientStock, skippedByAdjustment,
+                    materials.size());
 
-                    logger.info("✅ [MATERIAL] Hoàn tất: {} auto-deducted, {} pending-confirm, {} insufficient, {} skipped",
-                        autoDeducted, pendingConfirm, insufficientStock, skippedByAdjustment);
+            logger.info("✅ [MATERIAL] Hoàn tất: {} auto-deducted, {} pending-confirm, {} insufficient, {} skipped",
+                    autoDeducted, pendingConfirm, insufficientStock, skippedByAdjustment);
 
         } catch (Exception e) {
             logger.error("❌ [MATERIAL] Lỗi xử lý vật tư cho booking {}: {}",
@@ -202,7 +246,7 @@ public class MaterialDeductionObserver implements BookingObserver {
         return List.of();
     }
 
-        private void saveSystemLog(Booking booking, int autoDeducted, int pendingConfirm,
+    private void saveSystemLog(Booking booking, int autoDeducted, int pendingConfirm,
             int insufficientStock, int skippedByAdjustment, int totalMaterials) {
         try {
             SystemLog log = new SystemLog(
@@ -211,7 +255,8 @@ public class MaterialDeductionObserver implements BookingObserver {
                     "MaterialProcessed",
                     String.format(
                             "Xử lý vật tư booking #%s: %d auto-deducted, %d pending-confirm, %d insufficient, %d skipped (tổng %d vật tư)",
-                            booking.getId(), autoDeducted, pendingConfirm, insufficientStock, skippedByAdjustment, totalMaterials),
+                            booking.getId(), autoDeducted, pendingConfirm, insufficientStock, skippedByAdjustment,
+                            totalMaterials),
                     "SUCCESS");
             log.setBookingId(booking.getId());
             if (booking.getOwner() != null) {
@@ -252,6 +297,39 @@ public class MaterialDeductionObserver implements BookingObserver {
             systemLogRepository.save(errorLog);
         } catch (Exception logEx) {
             logger.error("Không thể ghi error log: {}", logEx.getMessage());
+        }
+    }
+
+    private void saveMaterialActionLog(Booking booking, Material material, String event, String message,
+            String status, Map<String, Object> details) {
+        try {
+            SystemLog log = new SystemLog("MATERIAL", getObserverName(), event, message, status);
+            if (booking != null && booking.getId() != null) {
+                log.setBookingId(booking.getId());
+            }
+            if (booking != null && booking.getOwner() != null) {
+                log.setOwner(booking.getOwner());
+            }
+
+            Map<String, Object> merged = new HashMap<>();
+            if (details != null) {
+                merged.putAll(details);
+            }
+            if (material != null) {
+                merged.putIfAbsent("materialId", material.getId());
+                merged.putIfAbsent("materialName", material.getName());
+                merged.putIfAbsent("materialUnit", material.getUnit());
+            }
+            if (booking != null) {
+                merged.putIfAbsent("customerName", booking.getCustomerName());
+                merged.putIfAbsent("resourceName",
+                        booking.getResource() != null ? booking.getResource().getName() : null);
+            }
+
+            log.setDetails(merged);
+            systemLogRepository.save(log);
+        } catch (Exception e) {
+            logger.warn("Không thể ghi material action log: {}", e.getMessage());
         }
     }
 }

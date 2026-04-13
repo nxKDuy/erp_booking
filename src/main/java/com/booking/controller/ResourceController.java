@@ -6,6 +6,7 @@ import com.booking.service.ResourceService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -62,6 +63,7 @@ public class ResourceController {
      * POST /api/resources - Tạo tài nguyên mới
      */
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> createResource(@RequestBody ResourceRequest request) {
         try {
             Resource resource = resourceService.createResource(request);
@@ -77,6 +79,7 @@ public class ResourceController {
      * PUT /api/resources/{id} - Cập nhật tài nguyên
      */
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> updateResource(
             @PathVariable String id,
             @RequestBody ResourceRequest request) {
@@ -95,6 +98,7 @@ public class ResourceController {
      * DELETE /api/resources/{id} - Xóa tài nguyên
      */
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> deleteResource(@PathVariable String id) {
         try {
             UUID uuid = UUID.fromString(id);
@@ -127,6 +131,7 @@ public class ResourceController {
      * POST /api/resources/{id}/image - Upload ảnh tài nguyên
      */
     @PostMapping(path = "/{id}/image", consumes = { "multipart/form-data" })
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Resource> uploadResourceImage(
             @PathVariable String id,
             @RequestParam("file") MultipartFile file) {
@@ -145,6 +150,7 @@ public class ResourceController {
      * POST /api/resources/{id}/images - Upload nhiều ảnh tài nguyên
      */
     @PostMapping(path = "/{id}/images", consumes = { "multipart/form-data" })
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Resource> uploadResourceImages(
             @PathVariable String id,
             @RequestParam("files") MultipartFile[] files) {

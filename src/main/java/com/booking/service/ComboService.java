@@ -75,6 +75,7 @@ public class ComboService {
      * Tạo combo mới - Sử dụng Composite Pattern để tính giá
      */
     public Combo createCombo(Combo combo) {
+        ownerScopeService.requireAdmin();
         combo.setOwner(ownerScopeService.getScopedOwner());
         normalizeComboRule(combo);
 
@@ -91,6 +92,7 @@ public class ComboService {
      * Cập nhật combo - Tính lại giá khi items thay đổi
      */
     public Optional<Combo> updateCombo(UUID id, Combo comboData) {
+        ownerScopeService.requireAdmin();
         return comboRepository.findById(id).map(existing -> {
             existing.setName(comboData.getName());
             existing.setDescription(comboData.getDescription());
@@ -173,6 +175,7 @@ public class ComboService {
      * Xóa combo
      */
     public boolean deleteCombo(UUID id) {
+        ownerScopeService.requireAdmin();
         return comboRepository.findById(id).map(combo -> {
             comboRepository.delete(combo);
             return true;

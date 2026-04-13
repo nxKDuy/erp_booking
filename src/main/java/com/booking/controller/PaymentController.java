@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
@@ -51,6 +52,7 @@ public class PaymentController {
     }
 
     @PostMapping("/vnpay/create")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> createVnpayPayment(@RequestBody VnpayCreateRequest request,
             HttpServletRequest httpRequest) {
         if (request == null || request.bookingId() == null || request.bookingId().isBlank()) {
@@ -111,6 +113,7 @@ public class PaymentController {
     }
 
     @PostMapping("/qr/create")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<?> createQrPayment(@RequestBody QrCreateRequest request) {
         Map<String, Object> response = paymentService.createAdminQrPayment(
                 UUID.fromString(request.bookingId()),
@@ -127,6 +130,7 @@ public class PaymentController {
     }
 
     @PutMapping("/qr/{bookingId}/confirm")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<Booking> confirmQrPaid(
             @PathVariable String bookingId,
             @RequestBody(required = false) Map<String, String> body) {
@@ -175,10 +179,10 @@ public class PaymentController {
         Booking booking = bookingRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy booking"));
 
-        boolean isAdmin = user.getRoles() != null && user.getRoles().stream()
-                .anyMatch(role -> "ROLE_ADMIN".equals(role.getName()));
+        boolean isOperator = user.getRoles() != null && user.getRoles().stream()
+                .anyMatch(role -> "ROLE_ADMIN".equals(role.getName()) || "ROLE_STAFF".equals(role.getName()));
         boolean isOwner = booking.getOwner() != null && booking.getOwner().getId().equals(user.getId());
-        if (!isAdmin && !isOwner) {
+        if (!isOperator && !isOwner) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền truy cập stream");
         }
 

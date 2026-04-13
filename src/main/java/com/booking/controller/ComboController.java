@@ -4,6 +4,7 @@ import com.booking.entity.Combo;
 import com.booking.service.ComboService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -62,6 +63,7 @@ public class ComboController {
      * Tạo combo mới - Sử dụng Composite Pattern để tính giá đệ quy
      */
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> create(@RequestBody Combo combo) {
         Combo saved = comboService.createCombo(combo);
         return ResponseEntity.ok(saved);
@@ -71,6 +73,7 @@ public class ComboController {
      * Cập nhật combo - Tính lại giá bằng Composite Pattern
      */
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> update(@PathVariable UUID id, @RequestBody Combo combo) {
         return comboService.updateCombo(id, combo)
                 .map(ResponseEntity::ok)
@@ -81,6 +84,7 @@ public class ComboController {
      * Xóa combo
      */
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> delete(@PathVariable UUID id) {
         if (comboService.deleteCombo(id)) {
             Map<String, String> response = new HashMap<>();
