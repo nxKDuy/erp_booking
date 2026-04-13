@@ -214,6 +214,35 @@ public class Booking {
     private User owner;
 
     /**
+     * User (staff/admin) tạo đặt lịch.
+     */
+    @Column(name = "created_by_user_id")
+    private UUID createdByUserId;
+
+    @Column(name = "created_by_display_name", length = 200)
+    private String createdByDisplayName;
+
+    /** User thực hiện hủy đặt lịch */
+    @Column(name = "cancelled_by_user_id")
+    private UUID cancelledByUserId;
+
+    @Column(name = "cancelled_by_display_name", length = 200)
+    private String cancelledByDisplayName;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    /** Lý do hủy (nhập khi hủy) */
+    @Column(name = "cancellation_reason", columnDefinition = "TEXT")
+    private String cancellationReason;
+
+    /**
+     * Tên hiển thị người tạo (khi cột audit trống, lấy từ owner trong @PostLoad). Không map DB.
+     */
+    @Transient
+    private String creatorDisplayResolved;
+
+    /**
      * Thời gian checkout thực tế
      */
     @Column(name = "actual_check_out_time")
@@ -250,6 +279,22 @@ public class Booking {
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
+    }
+
+    @PostLoad
+    protected void resolveCreatorDisplayForApi() {
+        creatorDisplayResolved = null;
+        if (createdByDisplayName != null && !createdByDisplayName.isBlank()) {
+            creatorDisplayResolved = createdByDisplayName.trim();
+            return;
+        }
+        try {
+            if (owner != null) {
+                creatorDisplayResolved = owner.getDisplayName();
+            }
+        } catch (Exception ignored) {
+            // lazy / ngoài session — để getter trả về null hoặc chỉ field
+        }
     }
 
     // ===================================================================
@@ -534,12 +579,71 @@ public class Booking {
         this.updatedAt = updatedAt;
     }
 
+    @JsonIgnore
     public User getOwner() {
         return owner;
     }
 
     public void setOwner(User owner) {
         this.owner = owner;
+    }
+
+    public UUID getCreatedByUserId() {
+        return createdByUserId;
+    }
+
+    public void setCreatedByUserId(UUID createdByUserId) {
+        this.createdByUserId = createdByUserId;
+    }
+
+    /**
+     * JSON/API: ưu tiên {@link #creatorDisplayResolved} (điền trong {@code @PostLoad} từ audit hoặc owner).
+     */
+    public String getCreatedByDisplayName() {
+        if (creatorDisplayResolved != null && !creatorDisplayResolved.isBlank()) {
+            return creatorDisplayResolved;
+        }
+        if (createdByDisplayName != null && !createdByDisplayName.isBlank()) {
+            return createdByDisplayName;
+        }
+        return null;
+    }
+
+    public void setCreatedByDisplayName(String createdByDisplayName) {
+        this.createdByDisplayName = createdByDisplayName;
+        this.creatorDisplayResolved = null;
+    }
+
+    public UUID getCancelledByUserId() {
+        return cancelledByUserId;
+    }
+
+    public void setCancelledByUserId(UUID cancelledByUserId) {
+        this.cancelledByUserId = cancelledByUserId;
+    }
+
+    public String getCancelledByDisplayName() {
+        return cancelledByDisplayName;
+    }
+
+    public void setCancelledByDisplayName(String cancelledByDisplayName) {
+        this.cancelledByDisplayName = cancelledByDisplayName;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public void setCancelledAt(LocalDateTime cancelledAt) {
+        this.cancelledAt = cancelledAt;
+    }
+
+    public String getCancellationReason() {
+        return cancellationReason;
+    }
+
+    public void setCancellationReason(String cancellationReason) {
+        this.cancellationReason = cancellationReason;
     }
 
     /**

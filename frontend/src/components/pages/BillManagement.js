@@ -13,6 +13,7 @@ import {
 } from '@ant-design/icons';
 import { invoiceAPI, materialAPI, materialCategoryAPI, paymentAPI } from '../../services/api';
 import { appendPaymentNotificationStore } from '../../utils/paymentNotifications';
+import { invoiceAPI, materialAPI, materialCategoryAPI, paymentAPI, getUser } from '../../services/api';
 import dayjs from 'dayjs';
 
 const { Text, Title } = Typography;
@@ -98,7 +99,7 @@ const SYSTEM_SURCHARGES = [
 // BillPrintView – nội dung hóa đơn để hiện thị và in
 // =====================================================================
 
-const BillPrintView = ({ invoice }) => {
+const BillPrintView = ({ invoice, showStaffAudit }) => {
     if (!invoice) return null;
 
     const issueDate = dayjs(invoice.updatedAt || invoice.createdAt);
@@ -177,6 +178,9 @@ const BillPrintView = ({ invoice }) => {
                             ['Mã hóa đơn', <Text strong style={{ color: '#1677ff', fontFamily: 'monospace' }}>{invoice.invoiceNumber}</Text>],
                             ['Ngày xuất', issueDate.format('DD/MM/YYYY HH:mm')],
                             ['Trạng thái', <Tag color={(STATUS_CONFIG[invoice.status] || {}).color}>{(STATUS_CONFIG[invoice.status] || {}).label || invoice.status}</Tag>],
+                            ...(showStaffAudit && invoice.lastHandledByDisplayName
+                                ? [['Xử lý bởi', <Tag color="geekblue">{invoice.lastHandledByDisplayName}</Tag>]]
+                                : []),
                         ].map(([k, v]) => (
                             <div key={k} style={{ display: 'flex', gap: 6, marginBottom: 3 }}>
                                 <Text style={{ fontSize: 12, color: '#888', minWidth: 90 }}>{k}:</Text>
@@ -823,6 +827,9 @@ const AddExtraItemModal = ({ open, bookingId, invoiceTotalAmount, onSuccess, onC
 // =====================================================================
 
 const BillManagement = () => {
+    const currentUser = getUser();
+    const isAdmin = currentUser?.roles?.includes('ROLE_ADMIN');
+
     const [invoices, setInvoices] = useState([]);
     const [loading, setLoading] = useState(false);
     const [viewInvoice, setViewInvoice] = useState(null);
@@ -1188,94 +1195,112 @@ const BillManagement = () => {
         );
     }, [invoices, searchText, dateRange, statusFilter]);
 
-    const columns = [
-        {
-            title: 'Mã hóa đơn',
-            dataIndex: 'invoiceNumber',
-            width: 180,
-            render: (v) => <Text strong style={{ color: '#1677ff', fontFamily: 'monospace' }}>{v}</Text>,
-        },
-        {
-            title: 'Ngày',
-            key: 'date',
-            width: 130,
-            render: (_, r) => (
-                <Text style={{ fontSize: 12 }}>
-                    {dayjs(r.updatedAt || r.createdAt).format('DD/MM/YYYY HH:mm')}
-                </Text>
-            ),
-            sorter: (a, b) => dayjs(a.createdAt).valueOf() - dayjs(b.createdAt).valueOf(),
-            defaultSortOrder: 'descend',
-        },
-        {
-            title: 'Khách hàng',
-            key: 'customer',
-            render: (_, r) => (
-                <div>
-                    <Text strong style={{ display: 'block', fontSize: 13 }}>{r.customerName}</Text>
-                    <Text type="secondary" style={{ fontSize: 11 }}>{r.customerPhone}</Text>
-                </div>
-            ),
-        },
-        {
-            title: 'Tài nguyên',
-            dataIndex: 'resourceName',
-            render: (v, r) => (
-                <div>
-                    <Text style={{ display: 'block', fontSize: 13 }}>{v || '-'}</Text>
-                    <Text type="secondary" style={{ fontSize: 11 }}>
-                        {r.startTime ? dayjs(r.startTime).format('DD/MM HH:mm') : ''}
-                        {r.endTime ? ' – ' + dayjs(r.endTime).format('HH:mm') : ''}
-                    </Text>
-                </div>
-            ),
-        },
-        {
-            title: 'Tổng tiền',
-            key: 'total',
-            align: 'right',
-            width: 140,
-            render: (_, r) => (
-                <div style={{ textAlign: 'right' }}>
-                    <Text strong style={{ fontSize: 15, color: '#52c41a', display: 'block' }}>
-                        {fmtMoney(r.totalAmount)}
-                    </Text>
-                    {r.remainingAmount > 0 && (
-                        <Text style={{ fontSize: 11, color: '#fa8c16' }}>
-                            Còn: {fmtMoney(r.remainingAmount)}
-                        </Text>
-                    )}
-                </div>
-            ),
-            sorter: (a, b) => Number(a.totalAmount) - Number(b.totalAmount),
-        },
-        {
-            title: 'Trạng thái',
-            dataIndex: 'status',
-            width: 130,
-            render: (v) => {
-                const cfg = STATUS_CONFIG[v] || { label: v, color: 'default' };
-                return <Tag color={cfg.color}>{cfg.label}</Tag>;
+    const columns = useMemo(() => {
+        const base = [
+            {
+                title: 'Mã hóa đơn',
+                dataIndex: 'invoiceNumber',
+                width: 180,
+                render: (v) => <Text strong style={{ color: '#1677ff', fontFamily: 'monospace' }}>{v}</Text>,
             },
-            filters: Object.entries(STATUS_CONFIG).map(([k, v]) => ({ text: v.label, value: k })),
-            onFilter: (value, record) => record.status === value,
-        },
-        {
-            title: 'Thao tác',
-            key: 'actions',
-            width: 80,
-            render: (_, r) => (
-                <Button
-                    type="primary"
-                    size="small"
-                    icon={<FileTextOutlined />}
-                    onClick={() => setViewInvoice(r)}
-                >
-                    Xem
-                </Button>
-            ),
-        },
-    ];
+            {
+                title: 'Ngày',
+                key: 'date',
+                width: 130,
+                render: (_, r) => (
+                    <Text style={{ fontSize: 12 }}>
+                        {dayjs(r.updatedAt || r.createdAt).format('DD/MM/YYYY HH:mm')}
+                    </Text>
+                ),
+                sorter: (a, b) => dayjs(a.createdAt).valueOf() - dayjs(b.createdAt).valueOf(),
+                defaultSortOrder: 'descend',
+            },
+            {
+                title: 'Khách hàng',
+                key: 'customer',
+                render: (_, r) => (
+                    <div>
+                        <Text strong style={{ display: 'block', fontSize: 13 }}>{r.customerName}</Text>
+                        <Text type="secondary" style={{ fontSize: 11 }}>{r.customerPhone}</Text>
+                    </div>
+                ),
+            },
+            {
+                title: 'Tài nguyên',
+                dataIndex: 'resourceName',
+                render: (v, r) => (
+                    <div>
+                        <Text style={{ display: 'block', fontSize: 13 }}>{v || '-'}</Text>
+                        <Text type="secondary" style={{ fontSize: 11 }}>
+                            {r.startTime ? dayjs(r.startTime).format('DD/MM HH:mm') : ''}
+                            {r.endTime ? ' – ' + dayjs(r.endTime).format('HH:mm') : ''}
+                        </Text>
+                    </div>
+                ),
+            },
+        ];
+        if (isAdmin) {
+            base.push({
+                title: 'Xử lý bởi',
+                key: 'lastHandler',
+                width: 150,
+                ellipsis: true,
+                render: (_, r) => (
+                    r.lastHandledByDisplayName
+                        ? <Tag color="geekblue">{r.lastHandledByDisplayName}</Tag>
+                        : <Text type="secondary">—</Text>
+                ),
+            });
+        }
+        base.push(
+            {
+                title: 'Tổng tiền',
+                key: 'total',
+                align: 'right',
+                width: 140,
+                render: (_, r) => (
+                    <div style={{ textAlign: 'right' }}>
+                        <Text strong style={{ fontSize: 15, color: '#52c41a', display: 'block' }}>
+                            {fmtMoney(r.totalAmount)}
+                        </Text>
+                        {r.remainingAmount > 0 && (
+                            <Text style={{ fontSize: 11, color: '#fa8c16' }}>
+                                Còn: {fmtMoney(r.remainingAmount)}
+                            </Text>
+                        )}
+                    </div>
+                ),
+                sorter: (a, b) => Number(a.totalAmount) - Number(b.totalAmount),
+            },
+            {
+                title: 'Trạng thái',
+                dataIndex: 'status',
+                width: 130,
+                render: (v) => {
+                    const cfg = STATUS_CONFIG[v] || { label: v, color: 'default' };
+                    return <Tag color={cfg.color}>{cfg.label}</Tag>;
+                },
+                filters: Object.entries(STATUS_CONFIG).map(([k, v]) => ({ text: v.label, value: k })),
+                onFilter: (value, record) => record.status === value,
+            },
+            {
+                title: 'Thao tác',
+                key: 'actions',
+                width: 80,
+                render: (_, r) => (
+                    <Button
+                        type="primary"
+                        size="small"
+                        icon={<FileTextOutlined />}
+                        onClick={() => setViewInvoice(r)}
+                    >
+                        Xem
+                    </Button>
+                ),
+            },
+        );
+        return base;
+    }, [isAdmin]);
 
     // Line items có thể xóa (EXTRA) trong modal chi tiết
     const renderLineItemActions = (invoice) => {
@@ -1427,7 +1452,7 @@ const BillManagement = () => {
                 ].filter(Boolean)}
             >
                 <div ref={printRef}>
-                    <BillPrintView invoice={viewInvoice} />
+                    <BillPrintView invoice={viewInvoice} showStaffAudit={isAdmin} />
                 </div>
                 {renderLineItemActions(viewInvoice)}
             </Modal>

@@ -155,7 +155,7 @@
 }
 
 .booking-management .ant-table-wrapper {
-    overflow-x: hidden;
+    overflow-x: auto;
 }
 
 .booking-management .ant-table-wrapper .ant-table-cell {

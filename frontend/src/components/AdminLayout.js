@@ -222,6 +222,10 @@ const AdminLayout = () => {
         },
     ];
 
+    /**
+     * Staff: vận hành hàng ngày — không quản trị catalog (tài nguyên / combo / vật tư).
+     * Xem thêm comment ở forbiddenForStaff bên dưới.
+     */
     const staffMenuItems = [
         {
             key: 'dashboard',
@@ -332,7 +336,16 @@ const AdminLayout = () => {
 
     // Render nội dung trang theo menu được chọn
     const renderContent = () => {
-        const forbiddenForStaff = ['resources', 'resource-types', 'combos', 'decorators', 'materials', 'workforce', 'logs'];
+        /** Staff không được: cấu hình hệ thống + CRUD tài nguyên / combo / vật tư (chỉ Admin/Owner). */
+        const forbiddenForStaff = [
+            'resource-types',
+            'decorators',
+            'workforce',
+            'logs',
+            'resources',
+            'combos',
+            'materials',
+        ];
         const forbiddenForUser = ['resources', 'resource-types', 'combos', 'decorators', 'materials', 'workforce', 'logs', 'bills'];
 
         const blockedForCurrentRole = isAdmin

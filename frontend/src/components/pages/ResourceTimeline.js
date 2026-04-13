@@ -18,6 +18,18 @@ import { resourceAPI, bookingAPI, invoiceAPI } from '../../services/api';
 dayjs.extend(relativeTime);
 dayjs.locale('vi');
 
+/** API có thể trả camelCase hoặc snake_case */
+const normalizeBookingAudit = (b) => {
+    if (!b || typeof b !== 'object') return b;
+    return {
+        ...b,
+        createdByDisplayName: b.createdByDisplayName ?? b.created_by_display_name ?? null,
+        cancelledByDisplayName: b.cancelledByDisplayName ?? b.cancelled_by_display_name ?? null,
+        cancelledAt: b.cancelledAt ?? b.cancelled_at ?? null,
+        cancellationReason: b.cancellationReason ?? b.cancellation_reason ?? null,
+    };
+};
+
 const { Title, Text } = Typography;
 const { confirm } = Modal;
 
@@ -183,7 +195,7 @@ const ResourceCard = ({ resource, onAction }) => {
     const load = useCallback(async () => {
         try {
             const data = await bookingAPI.getByResource(resource.id);
-            setBookings(Array.isArray(data) ? data : []);
+            setBookings(Array.isArray(data) ? data.map(normalizeBookingAudit) : []);
         } catch {
             setBookings([]);
         } finally {
@@ -367,6 +379,9 @@ const ResourceCard = ({ resource, onAction }) => {
                                                 <Text style={{ fontSize: 11 }}>{dayjs(b.startTime).format('HH:mm DD/MM')} → {dayjs(b.endTime).format('HH:mm')}</Text>
                                                 {b.customerPhone && (
                                                     <><PhoneOutlined /><Text style={{ fontSize: 11 }}>{b.customerPhone}</Text></>
+                                                )}
+                                                {b.createdByDisplayName && (
+                                                    <><UserOutlined /><Text type="secondary" style={{ fontSize: 11 }}>Tạo: {b.createdByDisplayName}</Text></>
                                                 )}
                                             </Space>
                                         }

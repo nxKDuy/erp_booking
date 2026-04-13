@@ -67,6 +67,7 @@ public class BookingService {
     private final MaterialService materialService;
     private final SystemLogRepository systemLogRepository;
     private final InvoiceService invoiceService;
+    private final CurrentUserService currentUserService;
 
     @Autowired
     public BookingService(
@@ -82,7 +83,8 @@ public class BookingService {
             BookingModulePolicyService bookingModulePolicyService,
             MaterialService materialService,
             SystemLogRepository systemLogRepository,
-            InvoiceService invoiceService) {
+            InvoiceService invoiceService,
+            CurrentUserService currentUserService) {
         this.bookingRepository = bookingRepository;
         this.resourceService = resourceService;
         this.pricingService = pricingService;
@@ -96,6 +98,7 @@ public class BookingService {
         this.materialService = materialService;
         this.systemLogRepository = systemLogRepository;
         this.invoiceService = invoiceService;
+        this.currentUserService = currentUserService;
     }
 
     /**
@@ -215,6 +218,18 @@ public class BookingService {
             booking.setDepositAmount(request.getDepositAmount());
             booking.setPaymentMode("DEPOSIT");
         }
+        User creator = currentUserService.getCurrentUser().orElse(null);
+        if (creator == null) {
+            try {
+                creator = ownerScopeService.getCurrentUser();
+            } catch (Exception ignored) {
+                // không có SecurityContext hợp lệ
+            }
+        }
+        if (creator != null) {
+            booking.setCreatedByUserId(creator.getId());
+            booking.setCreatedByDisplayName(CurrentUserService.displayName(creator));
+        }
         logger.info("✅ Factory '{}' đã tạo booking object", factory.getType());
 
         // Bước 6: Lưu vào database
@@ -329,6 +344,21 @@ public class BookingService {
         }
 
         booking.setStatus("CANCELLED");
+        booking.setCancelledAt(java.time.LocalDateTime.now());
+        if (reason != null && !reason.isBlank()) {
+            booking.setCancellationReason(reason.trim());
+        }
+        User canceller = currentUserService.getCurrentUser().orElse(null);
+        if (canceller == null) {
+            try {
+                canceller = ownerScopeService.getCurrentUser();
+            } catch (Exception ignored) {
+            }
+        }
+        if (canceller != null) {
+            booking.setCancelledByUserId(canceller.getId());
+            booking.setCancelledByDisplayName(CurrentUserService.displayName(canceller));
+        }
         Booking savedBooking = bookingRepository.save(booking);
 
         logger.info("Đã hủy booking #{} | Lý do: {} | Giữ cọc: {}", id, reason != null ? reason : "Không có",

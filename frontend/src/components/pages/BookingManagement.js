@@ -1340,17 +1340,30 @@ function BookingManagement() {
         setPriceBreakdown(breakdown);
     }, [calculateDuration, getPricingUnitLabel, materialAdjustments, materialPreview, selectedCinemaSlot?.ticketPrice, selectedModuleCode, selectedPricingStrategy, watchedCinemaTicketCount]);
 
+    /** Chuẩn hoá field audit từ API (camelCase hoặc snake_case) */
+    const normalizeBookingAudit = useCallback((booking) => {
+        if (!booking || typeof booking !== 'object') return booking;
+        return {
+            ...booking,
+            createdByDisplayName: booking.createdByDisplayName ?? booking.created_by_display_name ?? null,
+            cancelledByDisplayName: booking.cancelledByDisplayName ?? booking.cancelled_by_display_name ?? null,
+            cancelledAt: booking.cancelledAt ?? booking.cancelled_at ?? null,
+            cancellationReason: booking.cancellationReason ?? booking.cancellation_reason ?? null,
+        };
+    }, []);
+
     const mapBookingsWithResource = useCallback((bookingsRes, resourcesRes) => {
-        return (bookingsRes || []).map(booking => {
-            const resource = (resourcesRes || []).find(r => r.id === booking.resourceId);
+        return (bookingsRes || []).map((booking) => {
+            const b = normalizeBookingAudit(booking);
+            const resource = (resourcesRes || []).find(r => r.id === b.resourceId);
             return {
-                ...booking,
-                resourceName: resource?.name || booking.resourceName || 'Không xác định',
-                resourceBasePrice: resource?.basePrice || booking.resourceBasePrice || 0,
-                resourceType: resource?.type || booking.resourceType || ''
+                ...b,
+                resourceName: resource?.name || b.resourceName || 'Không xác định',
+                resourceBasePrice: resource?.basePrice || b.resourceBasePrice || 0,
+                resourceType: resource?.type || b.resourceType || ''
             };
         });
-    }, []);
+    }, [normalizeBookingAudit]);
 
     const updateStatsFromBookings = useCallback((bookingsData) => {
         const total = bookingsData?.length || 0;
@@ -2447,79 +2460,117 @@ function BookingManagement() {
         setSlotAnchorDate(dayjs().startOf('day'));
     };
 
-    const columns = useMemo(() => [
-        {
-            title: 'Mã đơn & Khách hàng',
-            key: 'bookingSummary',
-            width: 260,
-            render: (_, record) => {
-                const idStr = String(record?.id || '');
-                const shortId = idStr.length > 8 ? idStr.substring(0, 8) : idStr;
-                return (
-                    <Space direction="vertical" size={2}>
-                        <Text code>#{shortId}</Text>
-                        <Text strong>{record.customerName || 'Không xác định'}</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>{record.customerPhone || '-'}</Text>
-                    </Space>
-                );
+    const columns = useMemo(() => {
+        const cols = [
+            {
+                title: 'Mã đơn & Khách hàng',
+                key: 'bookingSummary',
+                width: 260,
+                render: (_, record) => {
+                    const idStr = String(record?.id || '');
+                    const shortId = idStr.length > 8 ? idStr.substring(0, 8) : idStr;
+                    return (
+                        <Space direction="vertical" size={2}>
+                            <Text code>#{shortId}</Text>
+                            <Text strong>{record.customerName || 'Không xác định'}</Text>
+                            <Text type="secondary" style={{ fontSize: 12 }}>{record.customerPhone || '-'}</Text>
+                        </Space>
+                    );
+                },
             },
-        },
-        {
-            title: 'Lịch hẹn',
-            key: 'schedule',
-            width: 320,
-            render: (_, record) => (
-                <Space direction="vertical" size={2}>
-                    <Text strong>{record.resourceName || 'Không xác định'}</Text>
-                    <Text>{dayjs(record.startTime).format('DD/MM/YYYY HH:mm')}</Text>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                        đến {dayjs(record.endTime).format('DD/MM/YYYY HH:mm')}
-                    </Text>
-                </Space>
-            ),
-        },
-        {
-            title: 'Thanh toán',
-            key: 'paymentSummary',
-            width: 250,
-            render: (_, record) => {
-                const paymentStatus = record.paymentStatus;
-                const colorMap = {
-                    PAID: 'success',
-                    PARTIALLY_PAID: 'processing',
-                    PENDING: 'warning',
-                    FAILED: 'error',
-                    UNPAID: 'default'
-                };
-                const textMap = {
-                    PAID: 'Đã thanh toán',
-                    PARTIALLY_PAID: 'Đã cọc một phần',
-                    PENDING: 'Chưa thanh toán',
-                    FAILED: 'Thanh toán thất bại',
-                    UNPAID: 'Chưa thanh toán'
-                };
-                const status = paymentStatus || 'UNPAID';
-                return (
+            {
+                title: 'Lịch hẹn',
+                key: 'schedule',
+                width: 320,
+                render: (_, record) => (
                     <Space direction="vertical" size={2}>
-                        <Tag color={colorMap[status] || 'default'}>{textMap[status] || status}</Tag>
-                        <Text strong>{Number(record.totalPrice || 0).toLocaleString('vi-VN')}đ</Text>
+                        <Text strong>{record.resourceName || 'Không xác định'}</Text>
+                        <Text>{dayjs(record.startTime).format('DD/MM/YYYY HH:mm')}</Text>
                         <Text type="secondary" style={{ fontSize: 12 }}>
-                            Còn lại: {Number(record.remainingAmount || 0).toLocaleString('vi-VN')}đ
+                            đến {dayjs(record.endTime).format('DD/MM/YYYY HH:mm')}
                         </Text>
                     </Space>
-                );
-            }
-        },
-        {
-            title: 'Trạng thái',
-            dataIndex: 'status',
-            key: 'status',
-            width: 130,
-            render: (status) => {
-                return <Tag color={BOOKING_STATUS_COLOR[status] || 'default'}>{BOOKING_STATUS_TEXT[status] || status}</Tag>;
+                ),
             },
-        },
-        {
+            {
+                title: 'Thanh toán',
+                key: 'paymentSummary',
+                width: 250,
+                render: (_, record) => {
+                    const paymentStatus = record.paymentStatus;
+                    const colorMap = {
+                        PAID: 'success',
+                        PARTIALLY_PAID: 'processing',
+                        PENDING: 'warning',
+                        FAILED: 'error',
+                        UNPAID: 'default'
+                    };
+                    const textMap = {
+                        PAID: 'Đã thanh toán',
+                        PARTIALLY_PAID: 'Đã cọc một phần',
+                        PENDING: 'Đang chờ thanh toán',
+                        FAILED: 'Thanh toán thất bại',
+                        UNPAID: 'Chưa thanh toán'
+                    };
+                    const status = paymentStatus || 'UNPAID';
+                    return (
+                        <Space direction="vertical" size={2}>
+                            <Tag color={colorMap[status] || 'default'}>{textMap[status] || status}</Tag>
+                            <Text strong>{Number(record.totalPrice || 0).toLocaleString('vi-VN')}đ</Text>
+                            <Text type="secondary" style={{ fontSize: 12 }}>
+                                Còn lại: {Number(record.remainingAmount || 0).toLocaleString('vi-VN')}đ
+                            </Text>
+                        </Space>
+                    );
+                }
+            },
+            {
+                title: 'Trạng thái',
+                dataIndex: 'status',
+                key: 'status',
+                width: 130,
+                render: (status) => {
+                    const colorMap = {
+                        PENDING: 'warning',
+                        CONFIRMED: 'success',
+                        CANCELLED: 'error',
+                        COMPLETED: 'default'
+                    };
+                    const textMap = {
+                        PENDING: 'Chờ xử lý',
+                        CONFIRMED: 'Đã xác nhận',
+                        CANCELLED: 'Đã hủy',
+                        COMPLETED: 'Hoàn thành'
+                    };
+                    return <Tag color={colorMap[status]}>{textMap[status]}</Tag>;
+                },
+            },
+        ];
+        cols.push({
+            title: 'Người tạo',
+            key: 'createdByStaff',
+            width: 140,
+            ellipsis: true,
+            render: (_, record) => (
+                record.createdByDisplayName
+                    ? <Tag color="blue">{record.createdByDisplayName}</Tag>
+                    : <Text type="secondary">—</Text>
+            ),
+        });
+        cols.push({
+            title: 'Người hủy',
+            key: 'cancelledByStaff',
+            width: 130,
+            ellipsis: true,
+            render: (_, record) => (
+                record.status === 'CANCELLED'
+                    ? (record.cancelledByDisplayName
+                        ? <Tag color="red">{record.cancelledByDisplayName}</Tag>
+                        : <Text type="secondary">—</Text>)
+                    : <Text type="secondary">—</Text>
+            ),
+        });
+        cols.push({
             title: 'Hành động',
             key: 'action',
             render: (_, record) => (
@@ -2541,8 +2592,9 @@ function BookingManagement() {
                     </Button>
                 </Space>
             ),
-        },
-    ], [showDetail, openInvoiceForBooking]);
+        });
+        return cols;
+    }, [showDetail, openInvoiceForBooking]);
 
     const shouldShowPaymentRedirect = useMemo(() => {
         if (!selectedBooking) return false;
@@ -3520,6 +3572,7 @@ function BookingManagement() {
                 rowKey="id"
                 loading={loading}
                 pagination={{ pageSize: 10 }}
+                scroll={{ x: 1320 }}
             />
 
             {/* Create booking modal */}
@@ -3597,6 +3650,38 @@ function BookingManagement() {
                                         <Descriptions.Item label={<Text strong>Mã đơn</Text>} span={2}>
                                             <Text copyable code style={{ fontSize: '13px' }}>{selectedBooking.id}</Text>
                                         </Descriptions.Item>
+
+                                        <Descriptions.Item label={<Text strong>Người tạo</Text>} span={2}>
+                                            {selectedBooking.createdByDisplayName ? (
+                                                <Tag color="blue">{selectedBooking.createdByDisplayName}</Tag>
+                                            ) : (
+                                                <Text type="secondary">Chưa ghi nhận</Text>
+                                            )}
+                                        </Descriptions.Item>
+
+                                        {selectedBooking.status === 'CANCELLED' && (
+                                            <>
+                                                <Descriptions.Item label={<Text strong>Người hủy</Text>} span={2}>
+                                                    {selectedBooking.cancelledByDisplayName ? (
+                                                        <Tag color="red">{selectedBooking.cancelledByDisplayName}</Tag>
+                                                    ) : (
+                                                        <Text type="secondary">Chưa ghi nhận</Text>
+                                                    )}
+                                                </Descriptions.Item>
+                                                {selectedBooking.cancelledAt && (
+                                                    <Descriptions.Item label={<Text strong>Thời điểm hủy</Text>} span={2}>
+                                                        <Text type="secondary">
+                                                            <ClockCircleOutlined /> {dayjs(selectedBooking.cancelledAt).format('DD/MM/YYYY HH:mm')}
+                                                        </Text>
+                                                    </Descriptions.Item>
+                                                )}
+                                                {selectedBooking.cancellationReason && (
+                                                    <Descriptions.Item label={<Text strong>Lý do hủy</Text>} span={2}>
+                                                        <Text>{selectedBooking.cancellationReason}</Text>
+                                                    </Descriptions.Item>
+                                                )}
+                                            </>
+                                        )}
 
                                         {/* Thông tin khách hàng */}
                                         <Descriptions.Item label={<Text strong>Khách hàng</Text>} span={2}>
@@ -4185,7 +4270,10 @@ function BookingManagement() {
                 {invoiceLoading ? (
                     <div style={{ textAlign: 'center', padding: 40 }}>Đang tải hóa đơn...</div>
                 ) : currentInvoice ? (
-                    <InvoiceView invoice={currentInvoice} />
+                    <InvoiceView
+                        invoice={currentInvoice}
+                        booking={bookings.find(b => String(b.id) === String(currentInvoice.bookingId))}
+                    />
                 ) : null}
             </Modal>
         </div>
@@ -4195,7 +4283,7 @@ function BookingManagement() {
 /**
  * Component hiển thị hóa đơn rút gọn (dùng trong BookingManagement)
  */
-function InvoiceView({ invoice }) {
+function InvoiceView({ invoice, booking }) {
     if (!invoice) return null;
     const lineItems = invoice.lineItems || [];
     const fmtMoney = (v) => Number(v || 0).toLocaleString('vi-VN') + 'đ';
@@ -4209,6 +4297,24 @@ function InvoiceView({ invoice }) {
     };
     return (
         <div style={{ fontFamily: 'Arial, sans-serif' }}>
+            {(booking?.createdByDisplayName || booking?.cancelledByDisplayName || invoice.lastHandledByDisplayName) && (
+                <div style={{ marginBottom: 10, padding: '8px 12px', background: '#fafafa', borderRadius: 6, border: '1px solid #f0f0f0' }}>
+                    <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                        {booking?.createdByDisplayName && (
+                            <div><Text type="secondary" style={{ fontSize: 12 }}>Người tạo đặt lịch: </Text><Text strong style={{ fontSize: 12 }}>{booking.createdByDisplayName}</Text></div>
+                        )}
+                        {booking?.status === 'CANCELLED' && booking?.cancelledByDisplayName && (
+                            <div><Text type="secondary" style={{ fontSize: 12 }}>Người hủy: </Text><Text strong style={{ fontSize: 12, color: '#cf1322' }}>{booking.cancelledByDisplayName}</Text></div>
+                        )}
+                        {booking?.status === 'CANCELLED' && booking?.cancelledAt && (
+                            <div><Text type="secondary" style={{ fontSize: 12 }}>Hủy lúc: </Text><Text style={{ fontSize: 12 }}>{dayjs(booking.cancelledAt).format('DD/MM/YYYY HH:mm')}</Text></div>
+                        )}
+                        {invoice.lastHandledByDisplayName && (
+                            <div><Text type="secondary" style={{ fontSize: 12 }}>Xử lý hóa đơn gần nhất: </Text><Text strong style={{ fontSize: 12 }}>{invoice.lastHandledByDisplayName}</Text></div>
+                        )}
+                    </Space>
+                </div>
+            )}
             <Row gutter={12} style={{ marginBottom: 12 }}>
                 <Col span={12}>
                     <div style={{ background: '#f8f9fa', borderRadius: 6, padding: '8px 12px' }}>

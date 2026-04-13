@@ -121,6 +121,16 @@ public class User {
         this.fullName = fullName;
     }
 
+    /**
+     * Tên hiển thị: họ tên nếu có, không thì username (dùng JSON / fallback audit booking).
+     */
+    public String getDisplayName() {
+        if (fullName != null && !fullName.isBlank()) {
+            return fullName.trim();
+        }
+        return username;
+    }
+
     public String getPhone() {
         return phone;
     }

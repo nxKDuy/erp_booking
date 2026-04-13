@@ -39,16 +39,27 @@ public class InvoiceService {
     private final MaterialRepository materialRepository;
     private final MaterialUsageLogRepository materialUsageLogRepository;
     private final OwnerScopeService ownerScopeService;
+    private final CurrentUserService currentUserService;
 
     @Autowired
     public InvoiceService(InvoiceRepository invoiceRepository,
             MaterialRepository materialRepository,
             MaterialUsageLogRepository materialUsageLogRepository,
-            OwnerScopeService ownerScopeService) {
+            OwnerScopeService ownerScopeService,
+            CurrentUserService currentUserService) {
         this.invoiceRepository = invoiceRepository;
         this.materialRepository = materialRepository;
         this.materialUsageLogRepository = materialUsageLogRepository;
         this.ownerScopeService = ownerScopeService;
+        this.currentUserService = currentUserService;
+    }
+
+    /** Ghi nhận user hiện tại là người xử lý hóa đơn lần cuối (khi có SecurityContext). */
+    private void touchInvoiceHandler(Invoice inv) {
+        currentUserService.getCurrentUser().ifPresent(u -> {
+            inv.setLastHandledByUserId(u.getId());
+            inv.setLastHandledByDisplayName(CurrentUserService.displayName(u));
+        });
     }
 
     // ===================================================================
@@ -158,6 +169,7 @@ public class InvoiceService {
             // Chỉ cập nhật nếu còn ở trạng thái DRAFT
             if ("DRAFT".equals(inv.getStatus())) {
                 syncFromBooking(inv, booking);
+                touchInvoiceHandler(inv);
                 Invoice saved = invoiceRepository.save(inv);
                 log.info("Cập nhật DRAFT invoice {} cho booking {}", saved.getInvoiceNumber(), booking.getId());
                 return saved;
@@ -171,6 +183,7 @@ public class InvoiceService {
                 .status("DRAFT")
                 .build();
         syncFromBooking(inv, booking);
+        touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Tạo DRAFT invoice {} cho booking {}", saved.getInvoiceNumber(), booking.getId());
         return saved;
@@ -238,6 +251,7 @@ public class InvoiceService {
         inv.setStatus("ISSUED");
         inv.setIssuedAt(LocalDateTime.now());
 
+        touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Xuất hóa đơn {} (ISSUED) cho booking {}", saved.getInvoiceNumber(), booking.getId());
         return saved;
@@ -254,6 +268,7 @@ public class InvoiceService {
         inv.setStatus("PAID");
         inv.setPaidAt(LocalDateTime.now());
         inv.setRemainingAmount(BigDecimal.ZERO);
+        touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Hóa đơn {} đã thanh toán (PAID)", saved.getInvoiceNumber());
         return saved;
@@ -301,6 +316,7 @@ public class InvoiceService {
         if (notes != null && !notes.isBlank())
             inv.setNotes(notes);
 
+        touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Hóa đơn {} thanh toán tiền mặt: {}đ", saved.getInvoiceNumber(), actualPaid);
         return saved;
@@ -379,6 +395,7 @@ public class InvoiceService {
             inv.setLineItems(lines);
         }
 
+        touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Hóa đơn {} đã hủy ({}), hoàn: {}đ", saved.getInvoiceNumber(), saved.getStatus(), refund);
         return saved;
@@ -456,6 +473,7 @@ public class InvoiceService {
         inv.setTotalAmount(newTotal);
         inv.setRemainingAmount(newTotal.subtract(inv.getDepositAmount()).max(BigDecimal.ZERO));
 
+        touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Thêm item '{}' vào hóa đơn {}: +{}đ", req.getName(), saved.getInvoiceNumber(), subtotal);
         return saved;
@@ -508,6 +526,7 @@ public class InvoiceService {
         inv.setTotalAmount(inv.getTotalAmount().subtract(subtotal).max(BigDecimal.ZERO));
         inv.setRemainingAmount(inv.getTotalAmount().subtract(inv.getDepositAmount()).max(BigDecimal.ZERO));
 
+        touchInvoiceHandler(inv);
         return invoiceRepository.save(inv);
     }
 

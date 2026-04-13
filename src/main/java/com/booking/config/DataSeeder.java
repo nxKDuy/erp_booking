@@ -46,8 +46,15 @@ public class DataSeeder {
                                 stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS deposit_amount NUMERIC(19,2) DEFAULT 0");
                                 // Thêm payment_mode vào bookings nếu chưa có
                                 stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50)");
-                                System.out.println(
-                                                "Migration: đảm bảo cột deposit_amount và payment_mode trong bookings");
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS created_by_user_id UUID");
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS created_by_display_name VARCHAR(200)");
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancelled_by_user_id UUID");
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancelled_by_display_name VARCHAR(200)");
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP");
+                                stmt.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancellation_reason TEXT");
+                                stmt.execute("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_handled_by_user_id UUID");
+                                stmt.execute("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_handled_by_display_name VARCHAR(200)");
+                                System.out.println("Migration: đảm bảo cột deposit_amount, payment_mode, audit staff (bookings/invoices)");
                         } catch (Exception e) {
                                 System.out.println("Migration warning: " + e.getMessage());
                         }

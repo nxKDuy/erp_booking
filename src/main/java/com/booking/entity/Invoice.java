@@ -137,6 +137,13 @@ public class Invoice {
     @Column(name = "cancelled_at")
     private LocalDateTime cancelledAt;
 
+    /** Staff/admin xử lý hóa đơn lần cuối (sync, xuất, thanh toán, hủy...) — chỉ để audit, hiển thị cho admin */
+    @Column(name = "last_handled_by_user_id")
+    private UUID lastHandledByUserId;
+
+    @Column(name = "last_handled_by_display_name", length = 200)
+    private String lastHandledByDisplayName;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
@@ -242,6 +249,12 @@ public class Invoice {
     public void setPaidAt(LocalDateTime paidAt) { this.paidAt = paidAt; }
     public LocalDateTime getCancelledAt() { return cancelledAt; }
     public void setCancelledAt(LocalDateTime cancelledAt) { this.cancelledAt = cancelledAt; }
+
+    public UUID getLastHandledByUserId() { return lastHandledByUserId; }
+    public void setLastHandledByUserId(UUID lastHandledByUserId) { this.lastHandledByUserId = lastHandledByUserId; }
+    public String getLastHandledByDisplayName() { return lastHandledByDisplayName; }
+    public void setLastHandledByDisplayName(String lastHandledByDisplayName) { this.lastHandledByDisplayName = lastHandledByDisplayName; }
+
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 
