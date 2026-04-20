@@ -9,6 +9,7 @@ import {
     EyeOutlined, ReloadOutlined, MailOutlined, DownloadOutlined, PrinterOutlined
 } from '@ant-design/icons';
 import { bookingAPI } from '../../services/api';
+import { BOOKING_DOMAIN_SYNC_EVENT } from '../../utils/bookingCrossModule';
 import { getUser } from '../../services/api';
 import dayjs from 'dayjs';
 import './BookingHistory.css';
@@ -42,6 +43,12 @@ const BookingHistory = () => {
 
     useEffect(() => {
         fetchMyBookings();
+    }, [fetchMyBookings]);
+
+    useEffect(() => {
+        const onSync = () => fetchMyBookings();
+        window.addEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
+        return () => window.removeEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
     }, [fetchMyBookings]);
 
     // Hiển thị modal chi tiết

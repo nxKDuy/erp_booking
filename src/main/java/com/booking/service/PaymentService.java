@@ -66,14 +66,32 @@ public class PaymentService {
     @Value("${payment.qr.account-name:DYNAMIC BOOKING}")
     private String qrAccountName;
 
+    private final InvoiceService invoiceService;
+
     public PaymentService(BookingRepository bookingRepository, PaymentPlanStrategyProvider paymentPlanStrategyProvider,
             EmailService emailService, PaymentRealtimeService paymentRealtimeService,
-            OwnerScopeService ownerScopeService) {
+            OwnerScopeService ownerScopeService, InvoiceService invoiceService) {
         this.bookingRepository = bookingRepository;
         this.paymentPlanStrategyProvider = paymentPlanStrategyProvider;
         this.emailService = emailService;
         this.paymentRealtimeService = paymentRealtimeService;
         this.ownerScopeService = ownerScopeService;
+        this.invoiceService = invoiceService;
+    }
+
+    /** Cổng thanh toán chỉ cập nhật booking — đồng bộ hóa đơn ISSUED → PAID để UI / báo cáo khớp. */
+    private void syncInvoiceWhenBookingFullyPaid(Booking booking) {
+        if (booking == null || booking.getId() == null) {
+            return;
+        }
+        if (!"PAID".equalsIgnoreCase(booking.getPaymentStatus())) {
+            return;
+        }
+        try {
+            invoiceService.markPaid(booking.getId());
+        } catch (Exception e) {
+            logger.warn("Không đồng bộ hóa đơn PAID sau thanh toán (booking {}): {}", booking.getId(), e.getMessage());
+        }
     }
 
     public Map<String, Object> createVnpayPayment(UUID bookingId, String bankCode, String clientIp,
@@ -264,6 +282,9 @@ public class PaymentService {
         }
         bookingRepository.save(booking);
         paymentRealtimeService.publish(booking, success ? "PAYMENT_SUCCEEDED" : "PAYMENT_FAILED");
+        if (success && "PAID".equalsIgnoreCase(booking.getPaymentStatus())) {
+            syncInvoiceWhenBookingFullyPaid(booking);
+        }
 
         response.put("RspCode", "00");
         response.put("Message", "Confirm Success");
@@ -388,6 +409,9 @@ public class PaymentService {
         booking.setPaidAt(LocalDateTime.now());
         Booking saved = bookingRepository.save(booking);
         paymentRealtimeService.publish(saved, "PAYMENT_CONFIRMED");
+        if ("PAID".equalsIgnoreCase(saved.getPaymentStatus())) {
+            syncInvoiceWhenBookingFullyPaid(saved);
+        }
         return saved;
     }
 
@@ -567,5 +591,8 @@ public class PaymentService {
         booking.setPaidAt(LocalDateTime.now());
         bookingRepository.save(booking);
         paymentRealtimeService.publish(booking, eventType);
+        if ("PAID".equalsIgnoreCase(booking.getPaymentStatus())) {
+            syncInvoiceWhenBookingFullyPaid(booking);
+        }
     }
 }

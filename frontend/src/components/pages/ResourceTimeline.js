@@ -9,11 +9,17 @@ import {
     ReloadOutlined, CalendarOutlined,
     PhoneOutlined,
     RightCircleOutlined,
+    UserOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/vi';
 import { resourceAPI, bookingAPI, invoiceAPI } from '../../services/api';
+import {
+    BOOKING_DOMAIN_SYNC_EVENT,
+    dispatchBookingDomainSync,
+    navigateToBillPayment,
+} from '../../utils/bookingCrossModule';
 
 dayjs.extend(relativeTime);
 dayjs.locale('vi');
@@ -187,7 +193,7 @@ const TodayTimeline = ({ bookings }) => {
 };
 
 /** Card hiển thị một tài nguyên + timeline */
-const ResourceCard = ({ resource, onAction }) => {
+const ResourceCard = ({ resource, onAction, syncGeneration = 0 }) => {
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
     const [expanded, setExpanded] = useState(false);
@@ -203,7 +209,7 @@ const ResourceCard = ({ resource, onAction }) => {
         }
     }, [resource.id]);
 
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { load(); }, [load, syncGeneration]);
 
     const now = dayjs();
     const { type: resStatus, booking: activeBooking, next: nextBooking } = getResourceStatus(bookings);
@@ -403,6 +409,7 @@ const ResourceTimeline = () => {
     const [search, setSearch] = useState('');
     const refreshTimerRef = useRef(null);
     const [lastRefresh, setLastRefresh] = useState(dayjs());
+    const [domainSyncGeneration, setDomainSyncGeneration] = useState(0);
 
     const loadResources = useCallback(async () => {
         try {
@@ -420,6 +427,15 @@ const ResourceTimeline = () => {
         loadResources();
         refreshTimerRef.current = setInterval(loadResources, 60000); // auto-refresh mỗi 60s
         return () => clearInterval(refreshTimerRef.current);
+    }, [loadResources]);
+
+    useEffect(() => {
+        const onSync = () => {
+            setDomainSyncGeneration((g) => g + 1);
+            loadResources();
+        };
+        window.addEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
+        return () => window.removeEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
     }, [loadResources]);
 
     // ── Cancel modal state ──────────────────────────────────────────────
@@ -482,6 +498,7 @@ const ResourceTimeline = () => {
             message.success(`Đã hủy đặt lịch của ${cancelTarget.customerName}`);
             setCancelModalOpen(false);
             cancelReloadFn?.();
+            dispatchBookingDomainSync({ reason: 'timeline-booking-cancelled' });
         } catch (err) {
             message.error(`Lỗi: ${err.message}`);
         } finally {
@@ -515,6 +532,8 @@ const ResourceTimeline = () => {
                     await bookingAPI.complete(booking.id);
                     message.success(`Đã hoàn thành đặt lịch của ${booking.customerName}`);
                     reload();
+                    dispatchBookingDomainSync({ reason: 'timeline-booking-completed' });
+                    navigateToBillPayment(booking.id, true);
                 } catch (err) {
                     message.error(`Lỗi: ${err.message}`);
                 }
@@ -605,6 +624,7 @@ const ResourceTimeline = () => {
                         key={resource.id}
                         resource={resource}
                         onAction={handleAction}
+                        syncGeneration={domainSyncGeneration}
                     />
                 ))
             )}

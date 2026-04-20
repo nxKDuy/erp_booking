@@ -12,6 +12,7 @@ import {
     CloseCircleOutlined,
 } from '@ant-design/icons';
 import { resourceAPI, bookingAPI, invoiceAPI, getUser } from '../../services/api';
+import { BOOKING_DOMAIN_SYNC_EVENT } from '../../utils/bookingCrossModule';
 import dayjs from 'dayjs';
 import './Dashboard.css';
 
@@ -87,6 +88,12 @@ const Dashboard = () => {
     }, []);
 
     useEffect(() => { loadData(); }, [loadData]);
+
+    useEffect(() => {
+        const onSync = () => loadData();
+        window.addEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
+        return () => window.removeEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
+    }, [loadData]);
 
     // ── Hóa đơn đã thanh toán trong khoảng thời gian ─────────────────────
     const paidInvoices = useMemo(() => {

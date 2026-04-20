@@ -5,6 +5,7 @@ import com.booking.entity.Booking;
 import com.booking.entity.Invoice;
 import com.booking.entity.Material;
 import com.booking.entity.MaterialUsageLog;
+import com.booking.repository.BookingRepository;
 import com.booking.repository.InvoiceRepository;
 import com.booking.repository.MaterialRepository;
 import com.booking.repository.MaterialUsageLogRepository;
@@ -36,6 +37,7 @@ public class InvoiceService {
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final InvoiceRepository invoiceRepository;
+    private final BookingRepository bookingRepository;
     private final MaterialRepository materialRepository;
     private final MaterialUsageLogRepository materialUsageLogRepository;
     private final OwnerScopeService ownerScopeService;
@@ -43,15 +45,66 @@ public class InvoiceService {
 
     @Autowired
     public InvoiceService(InvoiceRepository invoiceRepository,
+            BookingRepository bookingRepository,
             MaterialRepository materialRepository,
             MaterialUsageLogRepository materialUsageLogRepository,
             OwnerScopeService ownerScopeService,
             CurrentUserService currentUserService) {
         this.invoiceRepository = invoiceRepository;
+        this.bookingRepository = bookingRepository;
         this.materialRepository = materialRepository;
         this.materialUsageLogRepository = materialUsageLogRepository;
         this.ownerScopeService = ownerScopeService;
         this.currentUserService = currentUserService;
+    }
+
+    /** Đồng bộ tổng tiền / còn lại từ hóa đơn sang booking (đặt lịch, lịch tài nguyên hiển thị đúng). */
+    private void pushInvoiceAmountsToBooking(Invoice inv) {
+        if (inv == null) {
+            return;
+        }
+        Booking b = inv.getBooking();
+        if (b == null) {
+            return;
+        }
+        if (inv.getTotalAmount() != null) {
+            b.setTotalPrice(inv.getTotalAmount());
+        }
+        if (inv.getRemainingAmount() != null) {
+            b.setRemainingAmount(inv.getRemainingAmount());
+        }
+        bookingRepository.save(b);
+    }
+
+    /** Sau thanh toán: đồng bộ trạng thái thanh toán + số tiền đã thu trên booking. */
+    private void pushPaidSnapshotToBooking(Invoice inv) {
+        if (inv == null) {
+            return;
+        }
+        Booking b = inv.getBooking();
+        if (b == null) {
+            return;
+        }
+        if (inv.getTotalAmount() != null) {
+            b.setTotalPrice(inv.getTotalAmount());
+        }
+        BigDecimal rem = inv.getRemainingAmount() != null ? inv.getRemainingAmount() : BigDecimal.ZERO;
+        BigDecimal total = inv.getTotalAmount() != null ? inv.getTotalAmount() : BigDecimal.ZERO;
+        b.setRemainingAmount(rem);
+        BigDecimal paid = total.subtract(rem);
+        if (paid.compareTo(BigDecimal.ZERO) < 0) {
+            paid = BigDecimal.ZERO;
+        }
+        b.setPaidAmount(paid);
+        if (rem.compareTo(BigDecimal.ZERO) > 0) {
+            b.setPaymentStatus("PARTIALLY_PAID");
+        } else {
+            b.setPaymentStatus("PAID");
+        }
+        if (inv.getPaidAt() != null) {
+            b.setPaidAt(inv.getPaidAt());
+        }
+        bookingRepository.save(b);
     }
 
     /** Ghi nhận user hiện tại là người xử lý hóa đơn lần cuối (khi có SecurityContext). */
@@ -217,18 +270,31 @@ public class InvoiceService {
         inv.setDepositAmount(effectiveDeposit);
         inv.setRemainingAmount(inv.getTotalAmount().subtract(effectiveDeposit).max(BigDecimal.ZERO));
 
-        // Merge line items: giữ EXTRA items đã thêm, rebuild phần còn lại
-        List<Map<String, Object>> existingExtras = new ArrayList<>();
+        // Merge line items: giữ các dòng thêm thủ công (vật tư ngoài, phụ phí, giảm giá), rebuild phần tự động từ booking
+        List<Map<String, Object>> manualLines = new ArrayList<>();
         if (inv.getLineItems() != null) {
             for (Map<String, Object> item : inv.getLineItems()) {
-                if ("EXTRA".equals(item.get("itemType"))) {
-                    existingExtras.add(item);
+                if (isManualInvoiceLineItem(item)) {
+                    manualLines.add(item);
                 }
             }
         }
         List<Map<String, Object>> freshLines = buildLineItemsFromBooking(booking);
-        freshLines.addAll(existingExtras);
+        freshLines.addAll(manualLines);
         inv.setLineItems(freshLines);
+    }
+
+    /** Dòng do người dùng thêm qua hóa đơn — không được mất khi đồng bộ từ booking / xuất ISSUED. */
+    private boolean isManualInvoiceLineItem(Map<String, Object> item) {
+        if (item == null) {
+            return false;
+        }
+        Object t = item.get("itemType");
+        if (t == null) {
+            return false;
+        }
+        String type = String.valueOf(t);
+        return "EXTRA".equals(type) || "SURCHARGE".equals(type) || "DISCOUNT".equals(type);
     }
 
     // ===================================================================
@@ -254,6 +320,7 @@ public class InvoiceService {
         touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Xuất hóa đơn {} (ISSUED) cho booking {}", saved.getInvoiceNumber(), booking.getId());
+        pushInvoiceAmountsToBooking(saved);
         return saved;
     }
 
@@ -265,12 +332,16 @@ public class InvoiceService {
     public Invoice markPaid(UUID bookingId) {
         Invoice inv = invoiceRepository.findByBookingId(bookingId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy hóa đơn cho booking: " + bookingId));
+        if ("PAID".equals(inv.getStatus())) {
+            return inv;
+        }
         inv.setStatus("PAID");
         inv.setPaidAt(LocalDateTime.now());
         inv.setRemainingAmount(BigDecimal.ZERO);
         touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Hóa đơn {} đã thanh toán (PAID)", saved.getInvoiceNumber());
+        pushPaidSnapshotToBooking(saved);
         return saved;
     }
 
@@ -319,6 +390,7 @@ public class InvoiceService {
         touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Hóa đơn {} thanh toán tiền mặt: {}đ", saved.getInvoiceNumber(), actualPaid);
+        pushPaidSnapshotToBooking(saved);
         return saved;
     }
 
@@ -476,6 +548,7 @@ public class InvoiceService {
         touchInvoiceHandler(inv);
         Invoice saved = invoiceRepository.save(inv);
         log.info("Thêm item '{}' vào hóa đơn {}: +{}đ", req.getName(), saved.getInvoiceNumber(), subtotal);
+        pushInvoiceAmountsToBooking(saved);
         return saved;
     }
 
@@ -527,7 +600,9 @@ public class InvoiceService {
         inv.setRemainingAmount(inv.getTotalAmount().subtract(inv.getDepositAmount()).max(BigDecimal.ZERO));
 
         touchInvoiceHandler(inv);
-        return invoiceRepository.save(inv);
+        Invoice saved = invoiceRepository.save(inv);
+        pushInvoiceAmountsToBooking(saved);
+        return saved;
     }
 
     private String normalizeItemType(String itemType) {

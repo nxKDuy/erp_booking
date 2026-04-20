@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { dispatchBookingDomainSync } from '../utils/bookingCrossModule';
 import { Alert, Button, Card, Descriptions, Result, Space, Spin, Typography } from 'antd';
 import { CheckCircleOutlined, CloseCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation } from 'react-router-dom';
@@ -11,6 +12,7 @@ const PaymentResult = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [data, setData] = useState(null);
+    const domainSyncSentRef = useRef(false);
 
     const queryString = useMemo(() => location.search || '', [location.search]);
 
@@ -38,9 +40,19 @@ const PaymentResult = () => {
     };
 
     useEffect(() => {
+        domainSyncSentRef.current = false;
         loadResult();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [queryString]);
+
+    useEffect(() => {
+        if (loading || error || !data || domainSyncSentRef.current) return;
+        const ok = Boolean(data?.verified && data?.responseCode === '00' && data?.transactionStatus === '00');
+        if (ok) {
+            domainSyncSentRef.current = true;
+            dispatchBookingDomainSync({ reason: 'vnpay-return-verified', bookingId: data?.bookingId });
+        }
+    }, [loading, error, data]);
 
     useEffect(() => {
         if (loading) {

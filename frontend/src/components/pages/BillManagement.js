@@ -12,6 +12,12 @@ import {
     QrcodeOutlined, MailOutlined, ClockCircleOutlined,
 } from '@ant-design/icons';
 import { appendPaymentNotificationStore } from '../../utils/paymentNotifications';
+import {
+    BILL_NAV_EVENT,
+    BILL_NAV_STORAGE_KEY,
+    BOOKING_DOMAIN_SYNC_EVENT,
+    dispatchBookingDomainSync,
+} from '../../utils/bookingCrossModule';
 import { invoiceAPI, materialAPI, materialCategoryAPI, paymentAPI, getUser } from '../../services/api';
 import dayjs from 'dayjs';
 
@@ -19,8 +25,6 @@ const { Text, Title } = Typography;
 const { RangePicker } = DatePicker;
 const { Option } = Select;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
-const BILL_NAV_EVENT = 'navigate-to-bill-payment';
-const BILL_NAV_STORAGE_KEY = 'booking.bill.nav';
 const BILL_PAGE_CACHE_KEY = 'booking.invoice.cache.v1';
 const BILL_PAGE_CACHE_TTL_MS = 60 * 1000;
 
@@ -928,6 +932,7 @@ const BillManagement = () => {
                     invoiceAPI.getByBookingId(bookingId).then(inv => {
                         setViewInvoice(inv);
                         setInvoices(prev => prev.map(i => i.bookingId === bookingId ? { ...i, status: inv.status } : i));
+                        dispatchBookingDomainSync({ reason: 'payment-success', bookingId });
                     }).catch(() => { });
                 }
             } catch { /* ignore parse errors */ }
@@ -996,6 +1001,7 @@ const BillManagement = () => {
                 setViewInvoice(updated);
                 setPaymentModalOpen(false);
                 setInvoices(prev => prev.map(i => i.bookingId === bookingId ? { ...i, status: updated.status } : i));
+                dispatchBookingDomainSync({ reason: 'invoice-paid-cash', bookingId });
             } else if (paymentMethod === 'VNPAY') {
                 const res = await paymentAPI.createVnpay(
                     bookingId, '',
@@ -1053,6 +1059,7 @@ const BillManagement = () => {
             const updated = await invoiceAPI.getByBookingId(qrData.bookingId);
             setViewInvoice(updated);
             setInvoices(prev => prev.map(i => i.bookingId === qrData.bookingId ? { ...i, status: updated.status } : i));
+            dispatchBookingDomainSync({ reason: 'invoice-paid-qr', bookingId: qrData.bookingId });
         } catch (e) {
             message.error('Lỗi: ' + (e.message || ''));
         }
@@ -1086,6 +1093,14 @@ const BillManagement = () => {
 
     useEffect(() => {
         loadData({ preferCache: true, force: false });
+    }, [loadData]);
+
+    useEffect(() => {
+        const onSync = () => {
+            loadData({ preferCache: false, force: true });
+        };
+        window.addEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
+        return () => window.removeEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
     }, [loadData]);
 
     useEffect(() => {
@@ -1151,6 +1166,7 @@ const BillManagement = () => {
             message.success('Đã xóa dòng');
             setViewInvoice(updated);
             loadData();
+            dispatchBookingDomainSync({ reason: 'invoice-extra-removed', bookingId });
         } catch (e) {
             message.error(e?.message || 'Lỗi khi xóa');
         }
@@ -1285,21 +1301,36 @@ const BillManagement = () => {
             {
                 title: 'Thao tác',
                 key: 'actions',
-                width: 80,
+                width: 220,
                 render: (_, r) => (
-                    <Button
-                        type="primary"
-                        size="small"
-                        icon={<FileTextOutlined />}
-                        onClick={() => setViewInvoice(r)}
-                    >
-                        Xem
-                    </Button>
+                    <Space size={4} wrap>
+                        <Button
+                            type="default"
+                            size="small"
+                            icon={<FileTextOutlined />}
+                            onClick={() => setViewInvoice(r)}
+                        >
+                            Xem
+                        </Button>
+                        {r.status === 'ISSUED' && (
+                            <Button
+                                type="primary"
+                                size="small"
+                                icon={<CreditCardOutlined />}
+                                onClick={() => {
+                                    setViewInvoice(r);
+                                    openPaymentModal(r);
+                                }}
+                            >
+                                Thanh toán
+                            </Button>
+                        )}
+                    </Space>
                 ),
             },
         );
         return base;
-    }, [isAdmin]);
+    }, [isAdmin, openPaymentModal]);
 
     // Line items có thể xóa (EXTRA) trong modal chi tiết
     const renderLineItemActions = (invoice) => {
@@ -1467,6 +1498,7 @@ const BillManagement = () => {
                         try {
                             const updated = await invoiceAPI.getByBookingId(viewInvoice.bookingId);
                             setViewInvoice(updated);
+                            dispatchBookingDomainSync({ reason: 'invoice-extra-added', bookingId: viewInvoice.bookingId });
                         } catch { /* ignore */ }
                     }
                     loadData();

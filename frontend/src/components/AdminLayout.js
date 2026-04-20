@@ -44,13 +44,13 @@ import {
     readPaymentNotifications,
     writePaymentNotifications,
 } from '../utils/paymentNotifications';
+import { BILL_NAV_EVENT } from '../utils/bookingCrossModule';
 
 import './AdminLayout.css';
 
 const { Header, Sider, Content, Footer } = Layout;
 const { Title, Text } = Typography;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
-const BILL_NAV_EVENT = 'navigate-to-bill-payment';
 const ADMIN_PAGE_STORAGE_KEY = 'booking.admin.currentPage';
 const ADMIN_HASH_PREFIX = '#/admin/';
 

@@ -18,6 +18,7 @@ import {
     readPaymentNotifications,
 } from '../../utils/paymentNotifications';
 import { MODULE_BOOKING_FIELDS } from '../../utils/moduleBookingConfig';
+import { navigateToBillPayment, BOOKING_DOMAIN_SYNC_EVENT, dispatchBookingDomainSync } from '../../utils/bookingCrossModule';
 import dayjs from 'dayjs';
 import './BookingManagement.css';
 
@@ -26,8 +27,6 @@ const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://127.0.0.1:8081';
 const CUSTOMER_PROFILES_STORAGE_KEY = 'booking.customer.profiles';
-const BILL_NAV_EVENT = 'navigate-to-bill-payment';
-const BILL_NAV_STORAGE_KEY = 'booking.bill.nav';
 const BOOKING_PAGE_CACHE_KEY = 'booking.page.cache.v1';
 const BOOKING_PAGE_CACHE_TTL_MS = 60 * 1000;
 
@@ -1487,6 +1486,14 @@ function BookingManagement() {
     }, [fetchData]);
 
     useEffect(() => {
+        const onDomainSync = () => {
+            fetchData({ preferCache: false, force: true });
+        };
+        window.addEventListener(BOOKING_DOMAIN_SYNC_EVENT, onDomainSync);
+        return () => window.removeEventListener(BOOKING_DOMAIN_SYNC_EVENT, onDomainSync);
+    }, [fetchData]);
+
+    useEffect(() => {
         const eventSources = paymentEventSourcesRef.current;
         return () => {
             eventSources.forEach((source) => source.close());
@@ -1785,6 +1792,7 @@ function BookingManagement() {
 
             // Refresh data
             await fetchBookingsData(true);
+            dispatchBookingDomainSync({ reason: 'booking-created' });
         } catch (error) {
             message.error('Lỗi tạo đặt lịch: ' + (error.message || 'Lỗi chưa xác định'));
         } finally {
@@ -2117,6 +2125,7 @@ function BookingManagement() {
                 setSelectedBooking(null);
             }
             fetchBookingsData(true);
+            dispatchBookingDomainSync({ reason: 'booking-cancelled', bookingId: cancelTargetBooking.id });
         } catch (error) {
             message.error(error?.message || 'Lỗi khi hủy');
         }
@@ -2130,6 +2139,7 @@ function BookingManagement() {
             await bookingAPI.confirm(id);
             message.success('Đã xác nhận đơn đặt lịch');
             fetchBookingsData(true);
+            dispatchBookingDomainSync({ reason: 'booking-confirmed', bookingId: id });
         } catch (error) {
             message.error('Lỗi khi xác nhận');
         }
@@ -2194,6 +2204,7 @@ function BookingManagement() {
             }
 
             stopPaymentStream(payload.bookingId);
+            dispatchBookingDomainSync({ reason: 'payment-stream-paid', bookingId: payload.bookingId });
         }
     }, [appendPaymentNotification, stopPaymentStream]);
 
@@ -2304,21 +2315,6 @@ function BookingManagement() {
         setMatConfirmVisible(true);
     }, [bookings]);
 
-    const navigateToBillPayment = useCallback((bookingId, autoOpenPayment = true) => {
-        if (!bookingId) return;
-        const payload = {
-            bookingId,
-            autoOpenPayment: Boolean(autoOpenPayment),
-            ts: Date.now(),
-        };
-        try {
-            sessionStorage.setItem(BILL_NAV_STORAGE_KEY, JSON.stringify(payload));
-        } catch {
-            // ignore
-        }
-        window.dispatchEvent(new CustomEvent(BILL_NAV_EVENT, { detail: payload }));
-    }, []);
-
     // Thực sự hoàn thành sau khi đã xác nhận vật tư
     const handleConfirmComplete = useCallback(async (bookingId) => {
         try {
@@ -2328,13 +2324,14 @@ function BookingManagement() {
             setMatConfirmBooking(null);
 
             await fetchBookingsData(true);
+            dispatchBookingDomainSync({ reason: 'booking-completed' });
             setDetailVisible(false);
             setSelectedBooking(null);
             navigateToBillPayment(bookingId, true);
         } catch (error) {
             message.error('Lỗi khi hoàn thành: ' + (error.message || ''));
         }
-    }, [fetchBookingsData, navigateToBillPayment]);
+    }, [fetchBookingsData]);
 
     /**
      * Handle resource selection
@@ -3551,6 +3548,7 @@ function BookingManagement() {
                                         message.success(`Đã xóa ${selectedRowKeys.length} đặt lịch`);
                                         setSelectedRowKeys([]);
                                         fetchBookingsData(false);
+                                        dispatchBookingDomainSync({ reason: 'bookings-deleted' });
                                     } catch (error) {
                                         message.error('Lỗi khi xóa: ' + error.message);
                                     }
