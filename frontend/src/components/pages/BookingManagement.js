@@ -18,7 +18,13 @@ import {
     readPaymentNotifications,
 } from '../../utils/paymentNotifications';
 import { MODULE_BOOKING_FIELDS } from '../../utils/moduleBookingConfig';
-import { navigateToBillPayment, BOOKING_DOMAIN_SYNC_EVENT, dispatchBookingDomainSync } from '../../utils/bookingCrossModule';
+import {
+    navigateToBillPayment,
+    BOOKING_DOMAIN_SYNC_EVENT,
+    BOOKING_DETAIL_NAV_EVENT,
+    BOOKING_DETAIL_STORAGE_KEY,
+    dispatchBookingDomainSync,
+} from '../../utils/bookingCrossModule';
 import dayjs from 'dayjs';
 import './BookingManagement.css';
 
@@ -2060,6 +2066,58 @@ function BookingManagement() {
             setInvoiceLoading(false);
         }
     }, []);
+
+    /** Mở từ Lịch tài nguyên / thông báo: chuyển tab Đặt lịch + modal chi tiết */
+    const openBookingDetailById = useCallback(async (bookingId) => {
+        if (!bookingId) return;
+        const idStr = String(bookingId);
+        const found = bookings.find((b) => String(b.id) === idStr);
+        if (found) {
+            setSelectedBooking(found);
+            setDetailVisible(true);
+            return;
+        }
+        try {
+            const raw = await bookingAPI.getById(bookingId);
+            if (!raw) {
+                message.warning('Không tìm thấy đặt lịch.');
+                return;
+            }
+            const mapped = mapBookingsWithResource([raw], resources);
+            const b = mapped[0] || raw;
+            setSelectedBooking(b);
+            setDetailVisible(true);
+        } catch {
+            message.warning('Không tải được chi tiết đặt lịch.');
+        }
+    }, [bookings, resources, mapBookingsWithResource]);
+
+    useEffect(() => {
+        const handler = async (e) => {
+            const id = e?.detail?.bookingId;
+            if (id) await openBookingDetailById(id);
+        };
+        window.addEventListener(BOOKING_DETAIL_NAV_EVENT, handler);
+        (async () => {
+            try {
+                const raw = sessionStorage.getItem(BOOKING_DETAIL_STORAGE_KEY);
+                if (!raw) return;
+                const p = JSON.parse(raw);
+                if (p?.bookingId) {
+                    await openBookingDetailById(p.bookingId);
+                }
+            } catch {
+                // ignore
+            } finally {
+                try {
+                    sessionStorage.removeItem(BOOKING_DETAIL_STORAGE_KEY);
+                } catch {
+                    // ignore
+                }
+            }
+        })();
+        return () => window.removeEventListener(BOOKING_DETAIL_NAV_EVENT, handler);
+    }, [openBookingDetailById]);
 
     /**
      * Cancel single booking

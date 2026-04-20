@@ -863,9 +863,32 @@ const BillManagement = () => {
     const notifiedPaidIdsRef = useRef(new Set());
 
     const openInvoiceByBookingId = useCallback(async (bookingId, autoOpenPayment = false) => {
-        if (!bookingId) return;
+        const id = bookingId ? String(bookingId) : '';
+        if (!id) return;
+
+        const loadInvoice = async () => invoiceAPI.getByBookingId(id);
+
         try {
-            const inv = await invoiceAPI.getByBookingId(bookingId);
+            let inv = null;
+            let lastErr = null;
+            for (let attempt = 0; attempt < 5; attempt++) {
+                try {
+                    inv = await loadInvoice();
+                    if (!inv) throw new Error('empty');
+                    if (!autoOpenPayment) break;
+                    if (inv.status === 'ISSUED' || inv.status === 'PAID') break;
+                } catch (e) {
+                    lastErr = e;
+                    inv = null;
+                }
+                if (attempt < 4) {
+                    await new Promise((r) => setTimeout(r, 400));
+                }
+            }
+            if (!inv) {
+                throw lastErr || new Error('empty');
+            }
+
             setViewInvoice(inv);
             if (autoOpenPayment && inv?.status === 'ISSUED') {
                 setPaymentMethod('VNPAY');
@@ -877,6 +900,8 @@ const BillManagement = () => {
                 setReceiverEmail(inv?.customerEmail || '');
                 setPaymentDeliveryStatus(null);
                 setPaymentModalOpen(true);
+            } else if (autoOpenPayment && inv?.status === 'PAID') {
+                message.success('Hóa đơn đã được thanh toán.');
             } else if (autoOpenPayment && inv?.status !== 'ISSUED') {
                 message.info('Hóa đơn hiện không ở trạng thái tạo thanh toán (có thể đã thanh toán hoặc đã hủy).');
             }
@@ -892,55 +917,63 @@ const BillManagement = () => {
     }, []);
 
     const stopPaymentStream = useCallback((bookingId) => {
-        const es = paymentEsRef.current.get(bookingId);
-        if (es) { es.close(); paymentEsRef.current.delete(bookingId); }
+        if (!bookingId) return;
+        const bid = String(bookingId);
+        const es = paymentEsRef.current.get(bid);
+        if (es) { es.close(); paymentEsRef.current.delete(bid); }
     }, []);
 
     const startPaymentStream = useCallback((bookingId) => {
-        stopPaymentStream(bookingId);
-        const url = invoiceAPI.getPaymentStreamUrl(bookingId);
+        if (!bookingId) return;
+        const bid = String(bookingId);
+        stopPaymentStream(bid);
+        const url = invoiceAPI.getPaymentStreamUrl(bid);
+        if (!url) {
+            message.warning('Không mở được kênh cập nhật thanh toán (thiếu phiên đăng nhập). Vui lòng đăng nhập lại.');
+            return;
+        }
         const es = new EventSource(url);
         const handlePayload = (ev) => {
             try {
                 const data = JSON.parse(ev.data);
                 setPaymentTrackers(prev => ({
                     ...prev,
-                    [bookingId]: { ...prev[bookingId], ...data, bookingId },
+                    [bid]: { ...prev[bid], ...data, bookingId: bid },
                 }));
                 if (data.paymentStatus === 'PENDING') {
                     message.info('Đã tạo link thanh toán. Đơn đang chờ khách thanh toán.');
                 }
                 if (data.paymentStatus === 'PAID') {
                     message.success('Thanh toán thành công!');
-                    if (!notifiedPaidIdsRef.current.has(bookingId)) {
-                        notifiedPaidIdsRef.current.add(bookingId);
+                    if (!notifiedPaidIdsRef.current.has(bid)) {
+                        notifiedPaidIdsRef.current.add(bid);
                         appendPaymentNotificationStore({
-                            id: `paid-${bookingId}-${Date.now()}`,
-                            bookingId,
-                            title: `Hóa đơn booking #${String(bookingId).slice(0, 8)} đã thanh toán`,
+                            id: `paid-${bid}-${Date.now()}`,
+                            bookingId: bid,
+                            title: `Hóa đơn booking #${String(bid).slice(0, 8)} đã thanh toán`,
                             description: `Đã nhận thanh toán thành công qua ${data.paymentMethod || 'cổng thanh toán'}`,
                             read: false,
                             createdAt: dayjs().toISOString(),
                         });
                     }
-                    stopPaymentStream(bookingId);
+                    stopPaymentStream(bid);
                     setPaymentTrackers(prev => ({
                         ...prev,
-                        [bookingId]: { ...prev[bookingId], closed: true },
+                        [bid]: { ...prev[bid], closed: true },
                     }));
                     // Reload invoice
-                    invoiceAPI.getByBookingId(bookingId).then(inv => {
+                    invoiceAPI.getByBookingId(bid).then(inv => {
                         setViewInvoice(inv);
-                        setInvoices(prev => prev.map(i => i.bookingId === bookingId ? { ...i, status: inv.status } : i));
-                        dispatchBookingDomainSync({ reason: 'payment-success', bookingId });
+                        setInvoices(prev => prev.map(i => String(i.bookingId) === bid ? { ...i, status: inv.status } : i));
+                        dispatchBookingDomainSync({ reason: 'payment-success', bookingId: bid });
                     }).catch(() => { });
                 }
             } catch { /* ignore parse errors */ }
         };
         es.onmessage = handlePayload;
         es.addEventListener('payment-status', handlePayload);
-        es.onerror = () => { es.close(); paymentEsRef.current.delete(bookingId); };
-        paymentEsRef.current.set(bookingId, es);
+        es.onerror = () => { es.close(); paymentEsRef.current.delete(bid); };
+        paymentEsRef.current.set(bid, es);
     }, [stopPaymentStream]);
 
     // Dọn SSE khi unmount
@@ -948,6 +981,15 @@ const BillManagement = () => {
         const ref = paymentEsRef.current;
         return () => ref.forEach(es => es.close());
     }, []);
+
+    /** Mở SSE ngay khi modal thanh toán (ISSUED) — kịp nhận PAID sau VNPay/QR, không phụ thuộc thứ tự bấm nút. */
+    useEffect(() => {
+        if (!paymentModalOpen || !viewInvoice?.bookingId || viewInvoice.status !== 'ISSUED') {
+            return undefined;
+        }
+        startPaymentStream(viewInvoice.bookingId);
+        return undefined;
+    }, [paymentModalOpen, viewInvoice?.bookingId, viewInvoice?.status, startPaymentStream]);
 
     const openPaymentModal = useCallback((invoice) => {
         setPaymentMethod('VNPAY');

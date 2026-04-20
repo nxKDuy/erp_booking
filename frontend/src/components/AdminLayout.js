@@ -44,7 +44,7 @@ import {
     readPaymentNotifications,
     writePaymentNotifications,
 } from '../utils/paymentNotifications';
-import { BILL_NAV_EVENT } from '../utils/bookingCrossModule';
+import { BILL_NAV_EVENT, BOOKING_DETAIL_NAV_EVENT } from '../utils/bookingCrossModule';
 
 import './AdminLayout.css';
 
@@ -297,6 +297,14 @@ const AdminLayout = () => {
         };
         window.addEventListener(BILL_NAV_EVENT, handleNavigateToBillPayment);
         return () => window.removeEventListener(BILL_NAV_EVENT, handleNavigateToBillPayment);
+    }, []);
+
+    useEffect(() => {
+        const handleNavigateToBookingDetail = () => {
+            setCurrentPage('bookings');
+        };
+        window.addEventListener(BOOKING_DETAIL_NAV_EVENT, handleNavigateToBookingDetail);
+        return () => window.removeEventListener(BOOKING_DETAIL_NAV_EVENT, handleNavigateToBookingDetail);
     }, []);
 
     const getCurrentPageTitle = useCallback(() => {

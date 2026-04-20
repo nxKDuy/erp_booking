@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
     Layout, Typography, Card, Row, Col, Tag, Button, Space, Tooltip,
-    Badge, Empty, Spin, message, Modal, Divider, List, Select,
-    Alert, Input, InputNumber, Radio, Segmented,
+    Badge, Empty, Spin, Divider, List, Select,
+    Alert,
 } from 'antd';
 import {
     CheckCircleOutlined, CloseCircleOutlined, ClockCircleOutlined,
@@ -10,15 +10,15 @@ import {
     PhoneOutlined,
     RightCircleOutlined,
     UserOutlined,
+    EyeOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/vi';
-import { resourceAPI, bookingAPI, invoiceAPI } from '../../services/api';
+import { resourceAPI, bookingAPI } from '../../services/api';
 import {
     BOOKING_DOMAIN_SYNC_EVENT,
-    dispatchBookingDomainSync,
-    navigateToBillPayment,
+    navigateToBookingDetail,
 } from '../../utils/bookingCrossModule';
 
 dayjs.extend(relativeTime);
@@ -37,7 +37,6 @@ const normalizeBookingAudit = (b) => {
 };
 
 const { Title, Text } = Typography;
-const { confirm } = Modal;
 
 const STATUS_CONFIG = {
     PENDING: { color: 'orange', bg: '#fff7e6', border: '#ffd591', label: 'Chờ xác nhận', icon: <ClockCircleOutlined /> },
@@ -62,7 +61,7 @@ const getResourceStatus = (bookings) => {
 };
 
 /** Mini horizontal timeline bar for today's bookings */
-const TodayTimeline = ({ bookings }) => {
+const TodayTimeline = ({ bookings, onBookingClick }) => {
     const now = dayjs();
     const startOfDay = now.startOf('day');
     const totalMins = 24 * 60;
@@ -117,22 +116,36 @@ const TodayTimeline = ({ bookings }) => {
                                 </span>
                             }
                         >
-                            <div style={{
-                                position: 'absolute',
-                                left: `${left}%`,
-                                width: `${width}%`,
-                                top: isDone ? 8 : 3,
-                                bottom: isDone ? 8 : 3,
-                                background: isDone ? '#bfbfbf' : cfg.color,
-                                borderRadius: 3,
-                                opacity: isDone ? 0.5 : 0.85,
-                                cursor: 'pointer',
-                                zIndex: 2,
-                                minWidth: 4,
-                                backgroundImage: isDone
-                                    ? 'repeating-linear-gradient(45deg, transparent, transparent 3px, rgba(255,255,255,0.4) 3px, rgba(255,255,255,0.4) 6px)'
-                                    : 'none',
-                            }} />
+                            <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onBookingClick?.(b);
+                                }}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        onBookingClick?.(b);
+                                    }
+                                }}
+                                style={{
+                                    position: 'absolute',
+                                    left: `${left}%`,
+                                    width: `${width}%`,
+                                    top: isDone ? 8 : 3,
+                                    bottom: isDone ? 8 : 3,
+                                    background: isDone ? '#bfbfbf' : cfg.color,
+                                    borderRadius: 3,
+                                    opacity: isDone ? 0.5 : 0.85,
+                                    cursor: onBookingClick ? 'pointer' : 'default',
+                                    zIndex: 2,
+                                    minWidth: 4,
+                                    backgroundImage: isDone
+                                        ? 'repeating-linear-gradient(45deg, transparent, transparent 3px, rgba(255,255,255,0.4) 3px, rgba(255,255,255,0.4) 6px)'
+                                        : 'none',
+                                }}
+                            />
                         </Tooltip>
                     );
                 })}
@@ -193,7 +206,7 @@ const TodayTimeline = ({ bookings }) => {
 };
 
 /** Card hiển thị một tài nguyên + timeline */
-const ResourceCard = ({ resource, onAction, syncGeneration = 0 }) => {
+const ResourceCard = ({ resource, onOpenBookingDetail, syncGeneration = 0 }) => {
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
     const [expanded, setExpanded] = useState(false);
@@ -263,7 +276,10 @@ const ResourceCard = ({ resource, onAction, syncGeneration = 0 }) => {
 
             {/* Timeline bar */}
             {loading ? <Spin size="small" /> : (
-                <TodayTimeline bookings={bookings} />
+                <TodayTimeline
+                    bookings={bookings}
+                    onBookingClick={(b) => onOpenBookingDetail?.(b)}
+                />
             )}
 
             {/* Status info */}
@@ -276,26 +292,19 @@ const ResourceCard = ({ resource, onAction, syncGeneration = 0 }) => {
                                 showIcon
                                 style={{ padding: '4px 10px', fontSize: 12 }}
                                 message={
-                                    <Space size={4} wrap>
+                                    <Space size={4} wrap align="center">
                                         <Text strong>{activeBooking.customerName}</Text>
                                         <Text type="secondary">·</Text>
                                         <Text>{dayjs(activeBooking.startTime).format('HH:mm')} - {dayjs(activeBooking.endTime).format('HH:mm')}</Text>
                                         <Text type="secondary">· Còn {dayjs(activeBooking.endTime).fromNow(true)}</Text>
                                         <Button
-                                            size="small" type="primary" danger
-                                            icon={<CheckCircleOutlined />}
-                                            onClick={() => onAction('complete', activeBooking, load)}
-                                            style={{ fontSize: 11, height: 22 }}
+                                            size="small"
+                                            type="link"
+                                            icon={<EyeOutlined />}
+                                            onClick={() => onOpenBookingDetail?.(activeBooking)}
+                                            style={{ fontSize: 12, height: 22, padding: '0 4px' }}
                                         >
-                                            Hoàn thành sớm
-                                        </Button>
-                                        <Button
-                                            size="small" danger
-                                            icon={<CloseCircleOutlined />}
-                                            onClick={() => onAction('cancel', activeBooking, load)}
-                                            style={{ fontSize: 11, height: 22 }}
-                                        >
-                                            Hủy
+                                            Chi tiết đặt lịch
                                         </Button>
                                     </Space>
                                 }
@@ -332,9 +341,6 @@ const ResourceCard = ({ resource, onAction, syncGeneration = 0 }) => {
                         renderItem={(b) => {
                             const cfg = STATUS_CONFIG[b.status] || STATUS_CONFIG.PENDING;
                             const isActive = isBusy && b.id === activeBooking?.id;
-                            const isPast = dayjs(b.endTime).isBefore(now);
-                            const canComplete = !isPast && (b.status === 'PENDING' || b.status === 'CONFIRMED');
-                            const canCancel = b.status !== 'CANCELLED' && b.status !== 'COMPLETED';
                             return (
                                 <List.Item
                                     style={{
@@ -345,31 +351,17 @@ const ResourceCard = ({ resource, onAction, syncGeneration = 0 }) => {
                                         border: `1px solid ${isActive ? '#ffd591' : '#f0f0f0'}`,
                                     }}
                                     actions={[
-                                        canComplete && (
-                                            <Button
-                                                key="complete"
-                                                size="small"
-                                                type="primary"
-                                                icon={<CheckCircleOutlined />}
-                                                onClick={() => onAction('complete', b, load)}
-                                                style={{ fontSize: 11, height: 22 }}
-                                            >
-                                                {isActive ? 'Hoàn thành sớm' : 'Hoàn thành'}
-                                            </Button>
-                                        ),
-                                        canCancel && (
-                                            <Button
-                                                key="cancel"
-                                                size="small"
-                                                danger
-                                                icon={<CloseCircleOutlined />}
-                                                onClick={() => onAction('cancel', b, load)}
-                                                style={{ fontSize: 11, height: 22 }}
-                                            >
-                                                Hủy
-                                            </Button>
-                                        ),
-                                    ].filter(Boolean)}
+                                        <Button
+                                            key="detail"
+                                            size="small"
+                                            type="link"
+                                            icon={<EyeOutlined />}
+                                            onClick={() => onOpenBookingDetail?.(b)}
+                                            style={{ fontSize: 11, height: 22 }}
+                                        >
+                                            Chi tiết
+                                        </Button>,
+                                    ]}
                                 >
                                     <List.Item.Meta
                                         avatar={<Tag color={cfg.color} style={{ margin: 0 }}>{cfg.icon}</Tag>}
@@ -438,108 +430,10 @@ const ResourceTimeline = () => {
         return () => window.removeEventListener(BOOKING_DOMAIN_SYNC_EVENT, onSync);
     }, [loadResources]);
 
-    // ── Cancel modal state ──────────────────────────────────────────────
-    const [cancelModalOpen, setCancelModalOpen] = useState(false);
-    const [cancelTarget, setCancelTarget] = useState(null);
-    const [cancelReloadFn, setCancelReloadFn] = useState(null);
-    const [cancelReason, setCancelReason] = useState('');
-    const [depositOption, setDepositOption] = useState('refund');
-    const [retainDeposit, setRetainDeposit] = useState(null);
-    const [retainMode, setRetainMode] = useState('amount');
-    const [retainPercent, setRetainPercent] = useState(null);
-    const [cancelDepositOverride, setCancelDepositOverride] = useState(null);
-    const [cancelSubmitting, setCancelSubmitting] = useState(false);
-
-    const openCancelModal = useCallback(async (booking, reload) => {
-        setCancelTarget(booking);
-        setCancelReloadFn(() => reload);
-        setCancelReason('');
-        setDepositOption('refund');
-        setRetainDeposit(null);
-        setRetainMode('amount');
-        setRetainPercent(null);
-        setCancelDepositOverride(null);
-        setCancelModalOpen(true);
-
-        // Nếu depositAmount = 0/null, thử lấy từ invoice
-        if (!Number(booking.depositAmount)) {
-            try {
-                const inv = await invoiceAPI.getByBookingId(booking.id);
-                if (inv && Number(inv.depositAmount) > 0) {
-                    setCancelDepositOverride(Number(inv.depositAmount));
-                    setCancelTarget(prev => ({ ...prev, depositAmount: Number(inv.depositAmount) }));
-                }
-            } catch (_) { /* bỏ qua */ }
-        }
+    const openDetail = useCallback((booking) => {
+        if (!booking?.id) return;
+        navigateToBookingDetail(String(booking.id));
     }, []);
-
-    const handleConfirmCancel = useCallback(async () => {
-        if (!cancelTarget?.id) return;
-        const dep = Number(cancelDepositOverride ?? cancelTarget.depositAmount ?? 0);
-        let actualRetain = null;
-        if (dep > 0) {
-            if (depositOption === 'keep') {
-                actualRetain = dep;
-            } else if (depositOption === 'partial') {
-                if (retainMode === 'percent') {
-                    const pct = Math.min(Math.max(Number(retainPercent || 0), 0), 99);
-                    actualRetain = Math.round(dep * pct / 100);
-                } else {
-                    actualRetain = Number(retainDeposit || 0);
-                }
-            }
-        }
-        setCancelSubmitting(true);
-        try {
-            await bookingAPI.cancel(cancelTarget.id, {
-                reason: cancelReason || undefined,
-                retainDeposit: actualRetain,
-            });
-            message.success(`Đã hủy đặt lịch của ${cancelTarget.customerName}`);
-            setCancelModalOpen(false);
-            cancelReloadFn?.();
-            dispatchBookingDomainSync({ reason: 'timeline-booking-cancelled' });
-        } catch (err) {
-            message.error(`Lỗi: ${err.message}`);
-        } finally {
-            setCancelSubmitting(false);
-        }
-    }, [cancelTarget, cancelReason, depositOption, retainDeposit, retainMode, retainPercent, cancelDepositOverride, cancelReloadFn]);
-
-    const handleAction = useCallback(async (action, booking, reload) => {
-        if (action === 'cancel') {
-            openCancelModal(booking, reload);
-            return;
-        }
-        // complete
-        confirm({
-            title: 'Xác nhận hoàn thành đặt lịch',
-            icon: <CheckCircleOutlined style={{ color: '#52c41a' }} />,
-            content: (
-                <div>
-                    <p>Khách hàng: <strong>{booking.customerName}</strong></p>
-                    <p>Thời gian: {dayjs(booking.startTime).format('HH:mm DD/MM/YYYY')} → {dayjs(booking.endTime).format('HH:mm')}</p>
-                    {dayjs(booking.endTime).isAfter(dayjs()) && (
-                        <Alert type="warning" message="Đây là hoàn thành sớm — slot sẽ được mở lại ngay." showIcon style={{ marginTop: 8 }} />
-                    )}
-                </div>
-            ),
-            okText: 'Xác nhận hoàn thành',
-            okType: 'primary',
-            cancelText: 'Không',
-            onOk: async () => {
-                try {
-                    await bookingAPI.complete(booking.id);
-                    message.success(`Đã hoàn thành đặt lịch của ${booking.customerName}`);
-                    reload();
-                    dispatchBookingDomainSync({ reason: 'timeline-booking-completed' });
-                    navigateToBillPayment(booking.id, true);
-                } catch (err) {
-                    message.error(`Lỗi: ${err.message}`);
-                }
-            },
-        });
-    }, [openCancelModal]);
 
     const filteredResources = resources.filter(r => {
         if (search && !r.name?.toLowerCase().includes(search.toLowerCase()) && !r.type?.toLowerCase().includes(search.toLowerCase())) return false;
@@ -623,157 +517,10 @@ const ResourceTimeline = () => {
                     <ResourceCard
                         key={resource.id}
                         resource={resource}
-                        onAction={handleAction}
+                        onOpenBookingDetail={openDetail}
                         syncGeneration={domainSyncGeneration}
                     />
                 ))
-            )}
-
-            {/* ── Cancel Modal ──────────────────────────────────────────────── */}
-            {cancelTarget && (
-                <Modal
-                    open={cancelModalOpen}
-                    title={<span><CloseCircleOutlined style={{ color: '#ff4d4f', marginRight: 8 }} />Hủy đặt lịch</span>}
-                    okText="Xác nhận hủy"
-                    okButtonProps={{ danger: true, loading: cancelSubmitting }}
-                    cancelText="Đóng"
-                    onCancel={() => setCancelModalOpen(false)}
-                    onOk={handleConfirmCancel}
-                    width={480}
-                    destroyOnClose
-                >
-                    <Space direction="vertical" style={{ width: '100%' }} size={12}>
-                        {/* Thông tin */}
-                        <Alert
-                            type="error"
-                            showIcon
-                            message={`${cancelTarget.customerName} · ${dayjs(cancelTarget.startTime).format('HH:mm DD/MM/YYYY')} → ${dayjs(cancelTarget.endTime).format('HH:mm')}`}
-                            description="Hành động này không thể hoàn tác."
-                        />
-
-                        {/* Lý do */}
-                        <div>
-                            <Text strong style={{ display: 'block', marginBottom: 4 }}>Lý do hủy</Text>
-                            <Input.TextArea
-                                rows={2}
-                                value={cancelReason}
-                                onChange={e => setCancelReason(e.target.value)}
-                                placeholder="Nhập lý do hủy (sẽ ghi vào hóa đơn)..."
-                            />
-                        </div>
-
-                        {/* Xử lý cọc */}
-                        {(() => {
-                            const hasDeposit = Number(cancelTarget.depositAmount ?? 0) > 0;
-                            const dep = Number(cancelDepositOverride ?? cancelTarget.depositAmount ?? 0);
-                            const partialVal = depositOption === 'partial'
-                                ? (retainMode === 'percent'
-                                    ? Math.round(dep * Math.min(Math.max(Number(retainPercent || 0), 0), 99) / 100)
-                                    : Number(retainDeposit || 0))
-                                : 0;
-                            const retained = depositOption === 'keep' ? dep : depositOption === 'partial' ? partialVal : 0;
-                            const refunded = Math.max(dep - retained, 0);
-
-                            return (
-                                <div style={{ border: '1px solid #d9d9d9', borderRadius: 8, padding: '14px 16px', background: '#fafafa' }}>
-                                    <Space style={{ marginBottom: 10 }} align="center">
-                                        <Text strong>Xử lý tiền cọc</Text>
-                                        {dep > 0
-                                            ? <Tag color="orange">{dep.toLocaleString('vi-VN')}đ</Tag>
-                                            : <Tag color="default">Chưa có cọc</Tag>
-                                        }
-                                    </Space>
-
-                                    {!hasDeposit && (
-                                        <div style={{ marginBottom: 12 }}>
-                                            <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
-                                                Booking này không ghi nhận cọc. Nhập số tiền đã thu thực tế (nếu có):
-                                            </Text>
-                                            <InputNumber
-                                                style={{ width: '100%' }}
-                                                min={0}
-                                                value={cancelDepositOverride}
-                                                onChange={v => { setCancelDepositOverride(v == null ? null : Number(v)); setRetainDeposit(null); setRetainPercent(null); }}
-                                                formatter={v => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                                                parser={v => v.replace(/,/g, '')}
-                                                addonAfter="đ"
-                                                placeholder="0 = không thu cọc"
-                                            />
-                                        </div>
-                                    )}
-
-                                    {dep > 0 && (
-                                        <Radio.Group value={depositOption} onChange={e => { setDepositOption(e.target.value); setRetainDeposit(null); }} style={{ width: '100%' }}>
-                                            <Space direction="vertical" style={{ width: '100%' }} size={8}>
-                                                <div style={{ border: `2px solid ${depositOption === 'refund' ? '#1677ff' : '#d9d9d9'}`, borderRadius: 8, padding: '10px 14px', background: depositOption === 'refund' ? '#e6f4ff' : '#fff', cursor: 'pointer' }}
-                                                    onClick={() => { setDepositOption('refund'); setRetainDeposit(null); }}>
-                                                    <Radio value="refund"><Text strong>Hoàn lại toàn bộ cho khách</Text></Radio>
-                                                    <div style={{ paddingLeft: 24, marginTop: 2 }}>
-                                                        <Text type="secondary" style={{ fontSize: 12 }}>Khách nhận lại: <strong style={{ color: '#1677ff' }}>{dep.toLocaleString('vi-VN')}đ</strong> · Hệ thống giữ: <strong>0đ</strong></Text>
-                                                    </div>
-                                                </div>
-
-                                                <div style={{ border: `2px solid ${depositOption === 'partial' ? '#fa8c16' : '#d9d9d9'}`, borderRadius: 8, padding: '10px 14px', background: depositOption === 'partial' ? '#fff7e6' : '#fff', cursor: 'pointer' }}
-                                                    onClick={() => { setDepositOption('partial'); setRetainDeposit(null); }}>
-                                                    <Radio value="partial"><Text strong>Giữ một phần (phí hủy)</Text></Radio>
-                                                    {depositOption === 'partial' && (
-                                                        <div style={{ paddingLeft: 24, marginTop: 10 }}>
-                                                            <Segmented size="small"
-                                                                options={[{ label: 'Nhập số tiền', value: 'amount' }, { label: 'Nhập %', value: 'percent' }]}
-                                                                value={retainMode}
-                                                                onChange={v => { setRetainMode(v); setRetainDeposit(null); setRetainPercent(null); }}
-                                                                style={{ marginBottom: 8 }}
-                                                            />
-                                                            {retainMode === 'amount' ? (
-                                                                <InputNumber style={{ width: '100%' }} min={1} max={dep - 1} value={retainDeposit}
-                                                                    onChange={v => setRetainDeposit(Number(v || 0))}
-                                                                    formatter={v => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                                                                    parser={v => v.replace(/,/g, '')}
-                                                                    addonAfter="đ" placeholder={`0 – ${(dep - 1).toLocaleString('vi-VN')}đ`} autoFocus />
-                                                            ) : (
-                                                                <InputNumber style={{ width: '100%' }} min={1} max={99} value={retainPercent}
-                                                                    onChange={v => setRetainPercent(Number(v || 0))}
-                                                                    addonAfter="%" placeholder="1 – 99%" autoFocus />
-                                                            )}
-                                                            {partialVal > 0 && (
-                                                                <div style={{ marginTop: 6, display: 'flex', gap: 16 }}>
-                                                                    <Text type="secondary" style={{ fontSize: 12 }}>Giữ lại: <strong style={{ color: '#fa8c16' }}>{partialVal.toLocaleString('vi-VN')}đ</strong></Text>
-                                                                    <Text type="secondary" style={{ fontSize: 12 }}>Hoàn lại: <strong style={{ color: '#1677ff' }}>{Math.max(dep - partialVal, 0).toLocaleString('vi-VN')}đ</strong></Text>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </div>
-
-                                                <div style={{ border: `2px solid ${depositOption === 'keep' ? '#ff4d4f' : '#d9d9d9'}`, borderRadius: 8, padding: '10px 14px', background: depositOption === 'keep' ? '#fff2f0' : '#fff', cursor: 'pointer' }}
-                                                    onClick={() => { setDepositOption('keep'); setRetainDeposit(null); }}>
-                                                    <Radio value="keep"><Text strong>Giữ toàn bộ (phí hủy)</Text></Radio>
-                                                    <div style={{ paddingLeft: 24, marginTop: 2 }}>
-                                                        <Text type="secondary" style={{ fontSize: 12 }}>Hệ thống giữ: <strong style={{ color: '#ff4d4f' }}>{dep.toLocaleString('vi-VN')}đ</strong> · Khách nhận lại: <strong>0đ</strong></Text>
-                                                    </div>
-                                                </div>
-                                            </Space>
-                                        </Radio.Group>
-                                    )}
-
-                                    {dep > 0 && (
-                                        <div style={{ marginTop: 12, borderTop: '1px solid #e8e8e8', paddingTop: 10, display: 'flex', justifyContent: 'space-between' }}>
-                                            <div style={{ textAlign: 'center', flex: 1 }}>
-                                                <div style={{ fontSize: 18, fontWeight: 700, color: '#ff4d4f' }}>{retained.toLocaleString('vi-VN')}đ</div>
-                                                <Text type="secondary" style={{ fontSize: 11 }}>Giữ lại</Text>
-                                            </div>
-                                            <div style={{ width: 1, background: '#e8e8e8' }} />
-                                            <div style={{ textAlign: 'center', flex: 1 }}>
-                                                <div style={{ fontSize: 18, fontWeight: 700, color: '#1677ff' }}>{refunded.toLocaleString('vi-VN')}đ</div>
-                                                <Text type="secondary" style={{ fontSize: 11 }}>Hoàn lại khách</Text>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })()}
-                    </Space>
-                </Modal>
             )}
         </Layout>
     );

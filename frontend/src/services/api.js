@@ -508,9 +508,10 @@ export const invoiceAPI = {
     cancelInvoice: (bookingId, data) => fetchAPI(`/api/invoices/by-booking/${bookingId}/cancel`, {
         method: 'PUT', body: JSON.stringify(data || {}),
     }),
-    /** URL SSE stream – dùng để theo dõi kết quả VNPay/QR real-time */
+    /** URL SSE stream – dùng để theo dõi kết quả VNPay/QR real-time (cùng quy tắc token với paymentAPI) */
     getPaymentStreamUrl: (bookingId) => {
-        const token = localStorage.getItem('token') || '';
+        const token = getToken();
+        if (!token) return null;
         return `${API_BASE_URL}/api/payments/${bookingId}/stream?token=${encodeURIComponent(token)}`;
     },
 };
